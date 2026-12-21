@@ -3,9 +3,9 @@
 # No issuer: it cannot serve beyond loopback. Add a [[projects]] entry per game or tool namespace.
 
 [[projects]]
-id = "mmorpg"
-title = "MMORPG"
-
-[[projects]]
 id = "asset-tooling"
 title = "Asset tooling kits"
+
+[[projects]]
+id = "mmorpg"
+title = "MMORPG"

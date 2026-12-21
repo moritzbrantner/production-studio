@@ -17,7 +17,7 @@ On your own machine, without any account:
 cargo run -- serve --local
 ```
 
-`--local` serves `studio.local.toml` (projects `mmorpg` and `asset-tooling`) on <http://127.0.0.1:8738/> and keeps its
+`--local` serves `studio.local.toml` (projects `asset-tooling` and `mmorpg`; the inbox opens on the first) on <http://127.0.0.1:8738/> and keeps its
 data in `data/`. It mints one reviewer and one producer token on the first start and keeps them in
 `data/local-tokens.json` (owner-only) for every later start, so producers keep working across restarts. Open the
 address and the inbox signs in by itself: `GET /api` offers it the reviewer token as `sign_in.local`, only for a
