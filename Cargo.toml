@@ -11,7 +11,7 @@ repository = "https://github.com/moritzbrantner/production-studio"
 # Game-neutral (ADR 0020): it links no game crate. Games and asset tools reach it only over its HTTP API.
 
 [dependencies]
-axum = "=0.8.8"
+axum = "=0.8.9"
 clap = { version = "=4.6.7", features = ["derive"] }
 getrandom = "=0.4.3"
 # Reviewer ID tokens, verified with the same crate and rules as the zone host's accounts (ADR 0017).
