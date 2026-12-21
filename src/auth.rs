@@ -184,13 +184,16 @@ impl Config {
 }
 
 /// Whether the service may serve `config` on `listen`, with or without development tokens.
+/// `dev` is set for `--dev` and `--local` alike: both are loopback-only and never beside reviewer sign-in.
 pub fn check_serving(config: &Config, listen: SocketAddr, dev: bool) -> Result<(), String> {
     if dev && config.has_reviewer_sign_in() {
-        return Err("--dev cannot be used with an [oidc] issuer or [moenarch] sign-in".into());
+        return Err(
+            "--dev and --local cannot be used with an [oidc] issuer or [moenarch] sign-in".into(),
+        );
     }
     if !listen.ip().is_loopback() {
         if dev {
-            return Err("--dev serves only on a loopback address".into());
+            return Err("--dev and --local serve only on a loopback address".into());
         }
         if !config.has_reviewer_sign_in() {
             return Err(
@@ -325,8 +328,8 @@ impl Verifier {
     }
 }
 
-/// Development credentials minted at start (`--dev`).
-#[derive(Clone, Debug, Serialize)]
+/// Development credentials minted at start (`--dev`), or kept between runs (`--local`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DevTokens {
     pub reviewer: String,
     pub producer: String,
@@ -343,6 +346,41 @@ impl DevTokens {
             reviewer: format!("dev-reviewer-{}", token()?),
             producer: format!("dev-producer-{}", token()?),
         })
+    }
+
+    /// The local credentials kept in `path` (`--local`): read when the file holds them, else minted and written there
+    /// (owner-only on Unix), so local tools and the browser stay signed in across restarts.
+    pub fn load_or_mint(path: &Path) -> Result<Self, String> {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            match serde_json::from_str::<Self>(&text) {
+                Ok(tokens)
+                    if tokens.reviewer.starts_with("dev-reviewer-")
+                        && tokens.producer.starts_with("dev-producer-") =>
+                {
+                    return Ok(tokens);
+                }
+                _ => {
+                    return Err(format!(
+                        "{} does not hold local tokens; remove it to mint new ones",
+                        path.display()
+                    ));
+                }
+            }
+        }
+        let tokens = Self::mint()?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        let text = serde_json::to_string_pretty(&tokens).map_err(|error| error.to_string())?;
+        std::fs::write(path, text)
+            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(tokens)
     }
 }
 
@@ -372,6 +410,7 @@ pub struct Access {
     verifier: Option<Verifier>,
     sessions: Option<Sessions>,
     dev: Option<DevTokens>,
+    local: bool,
 }
 
 impl Access {
@@ -382,6 +421,7 @@ impl Access {
             verifier,
             sessions: None,
             dev,
+            local: false,
         }
     }
 
@@ -390,6 +430,23 @@ impl Access {
     pub fn with_sessions(mut self, sessions: Sessions) -> Self {
         self.sessions = Some(sessions);
         self
+    }
+
+    /// Marks the development tokens as local (`--local`): the inbox signs in with the reviewer token without asking.
+    #[must_use]
+    pub fn local(mut self) -> Self {
+        self.local = true;
+        self
+    }
+
+    /// The reviewer token the inbox signs in with automatically, in local mode only.
+    #[must_use]
+    pub fn local_reviewer_token(&self) -> Option<&str> {
+        if self.local {
+            self.dev.as_ref().map(|tokens| tokens.reviewer.as_str())
+        } else {
+            None
+        }
     }
 
     /// The Moenarch session verifier, when reviewers sign in with their Moenarch account.

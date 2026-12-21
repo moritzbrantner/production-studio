@@ -110,7 +110,8 @@ export function apiUrl(path: string): string {
 }
 
 /** How a person signs in, as the service describes it. */
-export type Describe = { sign_in?: { moenarch?: string | null } };
+/** `local`: the reviewer token of a studio serving on this machine without accounts (`serve --local`). */
+export type Describe = { sign_in?: { moenarch?: string | null; local?: string | null } };
 
 export async function describe(): Promise<Describe> {
   try {

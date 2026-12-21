@@ -50,7 +50,13 @@ export function App() {
 
   useEffect(() => {
     let alive = true;
-    void describe().then((service) => { if (alive) { setAccounts(service.sign_in?.moenarch ?? null); } });
+    void describe().then((service) => {
+      if (!alive) { return; }
+      setAccounts(service.sign_in?.moenarch ?? null);
+      // A local studio (`serve --local`) signs its reviewer in without asking.
+      const local = service.sign_in?.local;
+      if (local && !takeFragmentToken()) { storeToken(local); setProblem(null); setToken(local); }
+    });
     return () => { alive = false; };
   }, []);
 

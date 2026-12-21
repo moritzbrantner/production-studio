@@ -4,24 +4,45 @@ A review service for generated content: producers (tools and agents) submit cand
 revisions with exact provenance, authenticated human reviewers comment and decide, and the
 producer integrates exactly the approved revision. It is game-neutral: MMORPG is its first
 project, and another game uses the same service as another project without importing any MMORPG
-rule. This is the service and its API (#1432); the reviewer inbox (#1433), the game's geometry
+rule. It lives in its own repository (extracted from moritzbrantner/mmorpg, where issue numbers below refer). This is the service and its API (#1432); the reviewer inbox (#1433), the game's geometry
 export (#1434) and the 3D viewer (#1435) build on it (campaign #1431, [ADR 0020](adr/0020-production-studio-review-service.md),
 Atlas 6.3.i1431).
 
 ## Start it
 
+On your own machine, without any account:
+
 ```sh
-(cd crates/production-studio/frontend && bun install --frozen-lockfile && bun run build)
-cargo run -p production-studio -- serve --config crates/production-studio/studio.dev.toml --dev
+(cd frontend && bun install --frozen-lockfile && bun run build)
+cargo run -- serve --local
 ```
 
-It listens on <http://127.0.0.1:8738/>: the reviewer inbox at the root and the API under `/api`. It keeps its data in `artifacts/production-studio`
+`--local` serves `studio.local.toml` (projects `mmorpg` and `asset-tooling`) on <http://127.0.0.1:8738/> and keeps its
+data in `data/`. It mints one reviewer and one producer token on the first start and keeps them in
+`data/local-tokens.json` (owner-only) for every later start, so producers keep working across restarts. Open the
+address and the inbox signs in by itself: `GET /api` offers it the reviewer token as `sign_in.local`, only for a
+request addressed to a loopback host (another site cannot read that response, and the host check keeps a rebound DNS
+name out). Like `--dev`, `--local` refuses any non-loopback address and any configuration with an `[oidc]` issuer or
+`[moenarch]` sign-in. Producers read the token from the file:
+
+```sh
+export PRODUCTION_STUDIO_URL=http://127.0.0.1:8738 PRODUCTION_STUDIO_PROJECT=asset-tooling
+export PRODUCTION_STUDIO_TOKEN=$(jq -r .producer data/local-tokens.json)
+```
+
+For throwaway tokens that end with the process (tests, the browser smoke):
+
+```sh
+cargo run -- serve --config studio.dev.toml --dev
+```
+
+It listens on <http://127.0.0.1:8738/>: the reviewer inbox at the root and the API under `/api`. It keeps its data in `data`
 (`--data`). `--dev` mints a reviewer and a producer token for every configured project, prints
-them and writes them to `<data>/dev-tokens.json`; they are valid until the process stops. It also prints a sign-in link, `http://127.0.0.1:8738/#token=<reviewer token>`: the fragment never reaches a server, and the inbox keeps the token only in that tab's session storage. `--frontend` names another inbox build (default `crates/production-studio/frontend/dist`). The
+them and writes them to `<data>/dev-tokens.json`; they are valid until the process stops. It also prints a sign-in link, `http://127.0.0.1:8738/#token=<reviewer token>`: the fragment never reaches a server, and the inbox keeps the token only in that tab's session storage. `--frontend` names another inbox build (default `frontend/dist`). The
 development configuration has two projects, `mmorpg` and `sample-game`.
 
 ```sh
-TOKEN=$(jq -r .producer artifacts/production-studio/dev-tokens.json)
+TOKEN=$(jq -r .producer data/dev-tokens.json)
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8738/api/projects
 ```
 
@@ -218,7 +239,7 @@ answers at once whatever GitHub does. The worker posts through the REST API
 
 ## Reviewer inbox
 
-The service serves the inbox (`crates/production-studio/frontend`, React and Vite as World Studio
+The service serves the inbox (`frontend`, React and Vite as World Studio
 uses them) beside the API. A reviewer signs in with an ID token, the development link above or,
 where the studio accepts it, their Moenarch account; everything else is the API with that
 credential.
@@ -263,7 +284,7 @@ is an already adopted reference, not a reopened decision.
 
 A task whose candidate manifest is asset-tooling's `production-candidate-v1`
 (moritzbrantner/asset-tooling#895) opens a synchronized 3D review
-(`crates/production-studio/frontend/src/viewer/`, #1435). It is three.js and its glTF loader, as
+(`frontend/src/viewer/`, #1435). It is three.js and its glTF loader, as
 the browser client and asset-tooling's animation viewer use them, loaded only when a task opens;
 there is no renderer of its own and no gameplay is rebuilt: game shapes come only from the
 revision's geometry export ([GAMEPLAY_GEOMETRY_EXPORT.md](GAMEPLAY_GEOMETRY_EXPORT.md)).
@@ -377,7 +398,7 @@ revision's geometry export ([GAMEPLAY_GEOMETRY_EXPORT.md](GAMEPLAY_GEOMETRY_EXPO
   clip or game sample and time, the camera (`orbit d=12.3m fov=50 az=30 el=15`) and the enabled
   overlays; *Show in 3D* on an anchored comment restores that view.
 
-`crates/production-studio/fixtures/candidates/` holds two candidates for
+`fixtures/candidates/` holds two candidates for
 `settlement.props.barrel`: `barrel`, whose box proxy is the game's authored proxy, and
 `barrel-mismatched`, deliberately too wide and tall. `bun scripts/review-fixtures.ts` rebuilds
 them; `--ranger <bundle> --out DIR` builds a Ranger candidate from the fetched figure bundle with

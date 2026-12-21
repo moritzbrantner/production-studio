@@ -1,14 +1,14 @@
 [package]
 name = "production-studio"
 description = "Game-neutral, hash-bound human review of generated content candidates (docs/PRODUCTION_STUDIO.md)"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-publish.workspace = true
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+publish = false
+repository = "https://github.com/moritzbrantner/production-studio"
 
-# Tooling beside World Studio (#1432, ADR 0020): it links no game crate, and no crate links it.
-# Games reach it only over its HTTP API.
+# Game-neutral (ADR 0020): it links no game crate. Games and asset tools reach it only over its HTTP API.
 
 [dependencies]
 axum = "=0.8.8"
@@ -29,7 +29,7 @@ webpki-roots = "=1.0.12"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 sha2 = "=0.11.1"
-tokio = { workspace = true, features = ["fs"] }
+tokio = { version = "=1.54.1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tower-http = { version = "=0.6.11", features = ["fs"] }
 toml = { version = "=1.2.0", default-features = false, features = ["parse", "serde", "std"] }
 
@@ -39,5 +39,11 @@ ring = "=0.17.14"
 tempfile = "=3.27.0"
 tower = { version = "=0.5.3", features = ["util"] }
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.dev]
+debug = "line-tables-only"

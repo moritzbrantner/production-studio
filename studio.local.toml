@@ -1,0 +1,11 @@
+# Local configuration (README.md): `cargo run -- serve --local` serves it on 127.0.0.1:8738 without any account.
+# Local mode keeps one reviewer and one producer token in data/local-tokens.json; the inbox signs in by itself.
+# No issuer: it cannot serve beyond loopback. Add a [[projects]] entry per game or tool namespace.
+
+[[projects]]
+id = "mmorpg"
+title = "MMORPG"
+
+[[projects]]
+id = "asset-tooling"
+title = "Asset tooling kits"

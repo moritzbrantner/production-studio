@@ -26,20 +26,24 @@ enum Command {
     /// Serve the review API.
     Serve {
         /// The service configuration: projects, reviewers, producer token digests, issuer.
-        #[arg(long)]
+        #[arg(long, default_value = "studio.local.toml")]
         config: PathBuf,
         /// Where tasks, the audit trail and uploaded bytes are kept.
-        #[arg(long, default_value = "artifacts/production-studio")]
+        #[arg(long, default_value = "data")]
         data: PathBuf,
         #[arg(long, default_value_t = SocketAddr::from((Ipv4Addr::LOCALHOST, server::DEFAULT_PORT)))]
         listen: SocketAddr,
-        /// The built reviewer inbox (`bun run build` in crates/production-studio/frontend).
-        #[arg(long, default_value = "crates/production-studio/frontend/dist")]
+        /// The built reviewer inbox (`bun run build` in frontend).
+        #[arg(long, default_value = "frontend/dist")]
         frontend: PathBuf,
         /// Mint a development reviewer and producer token for every project (loopback only,
         /// never with an issuer). They are printed and written to <data>/dev-tokens.json.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "local")]
         dev: bool,
+        /// Run on this machine without any account: like --dev, but the tokens are kept in
+        /// <data>/local-tokens.json between runs and the inbox signs in by itself (loopback only).
+        #[arg(long)]
+        local: bool,
     },
     /// Print the SHA-256 of a producer token read from standard input, for `token_sha256`.
     HashToken,
@@ -51,9 +55,10 @@ async fn serve(
     listen: SocketAddr,
     frontend: PathBuf,
     dev: bool,
+    local: bool,
 ) -> Result<(), String> {
     let settings = Config::load(&config)?;
-    check_serving(&settings, listen, dev)?;
+    check_serving(&settings, listen, dev || local)?;
     let verifier = match &settings.oidc {
         Some(oidc) => Some(Verifier::load(
             oidc,
@@ -61,7 +66,16 @@ async fn serve(
         )?),
         None => None,
     };
-    let dev = if dev {
+    let dev = if local {
+        let path = data.join("local-tokens.json");
+        let tokens = DevTokens::load_or_mint(&path)?;
+        eprintln!("local mode: no account needed; open http://{listen}/");
+        eprintln!(
+            "local producer token in {} (key \"producer\")",
+            path.display()
+        );
+        Some(tokens)
+    } else if dev {
         let tokens = DevTokens::mint()?;
         std::fs::create_dir_all(&data).map_err(|error| error.to_string())?;
         let path = data.join("dev-tokens.json");
@@ -95,6 +109,9 @@ async fn serve(
         None => None,
     };
     let mut access = Access::new(settings, verifier, dev);
+    if local {
+        access = access.local();
+    }
     if let Some(sessions) = sessions {
         access = access.with_sessions(sessions);
     }
@@ -119,7 +136,8 @@ async fn main() -> ExitCode {
             listen,
             frontend,
             dev,
-        } => serve(config, data, listen, frontend, dev).await,
+            local,
+        } => serve(config, data, listen, frontend, dev, local).await,
         Command::HashToken => {
             let mut token = String::new();
             match std::io::stdin().read_to_string(&mut token) {

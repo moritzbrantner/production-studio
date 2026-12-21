@@ -212,7 +212,14 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// What the service is and how a person signs in; the one API answer without a credential.
-async fn describe(State(app): Shared) -> Json<serde_json::Value> {
+async fn describe(State(app): Shared, headers: HeaderMap) -> Json<serde_json::Value> {
+    // Local mode (`serve --local`): the inbox signs in with the local reviewer token without asking. Only a request
+    // addressed to a loopback host gets it: another site cannot read this cross-origin response, and the host check
+    // keeps a rebound DNS name from reaching it.
+    let local = app
+        .access
+        .local_reviewer_token()
+        .filter(|_| loopback_host(&headers));
     Json(json!({
         "service": "production-studio",
         "manifest_schema": SCHEMA,
@@ -220,8 +227,34 @@ async fn describe(State(app): Shared) -> Json<serde_json::Value> {
         "docs": "docs/PRODUCTION_STUDIO.md",
         "sign_in": {
             "moenarch": app.access.sessions().map(crate::session::Sessions::accounts_url),
+            "local": local,
         },
     }))
+}
+
+/// Whether the request's `Host` names a loopback address (`127.0.0.1`, `[::1]` or `localhost`, any port).
+fn loopback_host(headers: &HeaderMap) -> bool {
+    let Some(host) = headers
+        .get(axum::http::header::HOST)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return false;
+    };
+    let name = if let Some(rest) = host.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        host.rsplit_once(':').map_or(host, |(name, port)| {
+            if port.chars().all(|c| c.is_ascii_digit()) {
+                name
+            } else {
+                host
+            }
+        })
+    };
+    name.eq_ignore_ascii_case("localhost")
+        || name
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 async fn projects(State(app): Shared, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
@@ -588,7 +621,7 @@ pub async fn serve(
     if !frontend.join("index.html").is_file() {
         eprintln!(
             "The reviewer inbox is not built in {}; the API still serves. Build it with: \
-             (cd crates/production-studio/frontend && bun install --frozen-lockfile && bun run build)",
+             (cd frontend && bun install --frozen-lockfile && bun run build)",
             frontend.display()
         );
     }
