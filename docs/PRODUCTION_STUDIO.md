@@ -245,13 +245,20 @@ where the studio accepts it, their Moenarch account; everything else is the API 
 credential.
 
 - **Project selector** in the bar: only the caller's projects; each keeps its own queue.
-- **Queue**: tasks filtered by status (default: awaiting a decision), assignment (to me,
-  unassigned), asset and kind (new candidates or established, shipped content, #1691), ordered
-  mine-in-review, then pending, oldest first. Each row shows its latest revision, whether it is
-  established, its reviewer and technical-check result; an established task names the shipped
-  entry where a candidate shows its accepted baseline. **Review next** (key `n`) opens the first.
+- **Queue**: a search (words of the asset in any order, or `#12`), a status filter (default: to
+  decide) with the number of tasks behind each choice, and under *More filters* technical checks,
+  assignment and kind (new candidates or established, shipped content, #1691). The order is
+  mine-in-review then pending, oldest first; or passing checks first, changed last, changed longest
+  ago, or name; the tasks of one kit or family stand together unless that is switched off. The
+  browser remembers filters and order. The queue folds to a strip (`b`), which is remembered too. Each
+  row shows its latest revision, whether it is established, its reviewer, a state other than
+  pending and failing technical checks; an established task names the shipped
+  entry where a candidate shows its accepted baseline. **Review next** (key `n`) opens the one
+  after the open task, `p` the one before it, and a decided task offers the next.
 - **Task**: the revision under review is in the link and never changes by itself; a link
-  without a revision pins the latest when it opens. It shows the accepted baseline, the
+  without a revision pins the latest when it opens. A revision after a request for changes or a
+  rejection shows what was asked on top: that decision's note and the reviewers' comments. It
+  shows the accepted baseline, the
   revision it was based on and each artifact's type, size and SHA-256 against that revision
   (changed, unchanged, added), with downloads; the 3D review (below); the
   producer's **technical checks** apart from the **human decision**; claim, approve (disabled
@@ -269,6 +276,11 @@ credential.
   press on the stage it zooms until the pointer leaves, and Ctrl with the wheel (a trackpad pinch)
   always zooms. The decision note, approve, request changes, reject and a jump to the comment box
   stay in a bar at the bottom, where an outcome or a refusal shows without moving the page.
+- **Keyboard**: `?` lists the shortcuts (`frontend/src/hotkeys.tsx`): `n`, `p`, `/` and `b` for the
+  queue; Space, `,` `.`, `j` `k` and `s` `d` to play, step frames, change the animation and its
+  speed; the arrows, `+` `-`, `f`, `v` and `g` for the camera; digits and `a` for the level of
+  detail; `r`, `w` and `c` for the left pane, the wireframe and a comment on the view. A field being
+  typed in keeps its keys, and no decision has one.
 - **Collapsible sections** (#1592): the task's sections and the 3D review's control groups and
   readouts open and close from their heading, and the browser remembers each choice. On a
   phone (800 px wide or less) the page scrolls as one under a slim bar whose reviewer label opens
@@ -349,16 +361,18 @@ revision's geometry export ([GAMEPLAY_GEOMETRY_EXPORT.md](GAMEPLAY_GEOMETRY_EXPO
   the counts, findings, bounds or *Technical validation*; a reference the revision did not submit or whose bytes fail
   says so under the layer, which is *absent* when the revision declares none. Adding one is a new review identity, as any
   change to the studio manifest is, so a producer submits it as a revision.
-- **Two panes, one view.** The left pane is the source level (LOD0) of the revision, or the
-  previous revision at the same level; the right pane is the candidate. Both are drawn through
+- **Two panes, one view.** The left pane is the previous revision at the same level, or the
+  source level (LOD0) of this one, which is all a first revision has; the right pane is the candidate. Both are drawn through
   one camera (the game's orbit rig from the export — behind the facing, shoulder offset, resting
   pitch, 50° — or a free orbit with Front, Side and Back), one clock and one light. The view
-  opens far enough away to show the whole object. Distance (with *Fit* for that view, and
+  opens at the distance that shows the whole object, a figure's never nearer than the game's.
+  Until its azimuth is set, the sun stands 35° beside the camera, where the game's rig has it, so
+  the side in view is lit. Distance (with *Fit* for that view, and
   *Near*, *Switch* and *Far* presets around the first LOD switch), field of view, the sun and its
   intensity apply to both.
 - **LOD.** Automatic picks the farthest level whose `switchDistanceM` the camera distance
   reaches; forcing a level holds it at any distance.
-- **Time.** A candidate clip, or a game state of the export (`idle`, `walk`, `run`, `attack`):
+- **Time.** Only for a candidate with something to play. A candidate clip, or a game state of the export (`idle`, `walk`, `run`, `attack`):
   then each sample's presenter clip plays at its time on the candidate's own skeleton, and the
   game shapes follow the sample. Play, pause, speed, frame steps (one game tick, 1/60 s), scrub
   and *Contact frame* (the strike's `contactTick`) drive both panes; every level plays the same

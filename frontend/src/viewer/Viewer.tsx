@@ -6,11 +6,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { type Anchor, type Revision } from "../api";
+import { useHotkeys, type Bindings } from "../hotkeys";
 import { FieldPanel, Panel } from "../panel";
 import { type CatalogueSource } from "./compose";
 import { loadCatalogue, loadReference, loadRevision, Unsupported, verified, type Integrity, type LoadedReference } from "./load";
 import {
-  anchorFor, candidateFrame, defaultOverlays, FRAME_SECONDS, gameFrameSteps, gameSequence, LAYERS, layerStates, lodDistances, matchSubject, namedSubject,
+  anchorFor, candidateFrame, defaultOverlays, FRAME_SECONDS, gameFrameSteps, gameSequence, LAYERS, layerStates, lodDistances, matchSubject, sunAzimuth, type Light, namedSubject,
   parseGeometryExport, scrub, sequenceDuration, step, timeline, toggle, validateCounts,
   type CameraView, type CandidateManifest, type Finding, type FrameStep, type GeometryExport, type LayerState, type Subject, type Validation,
   type View, type ViewRequest,
@@ -116,6 +117,10 @@ function composed(pane: SceneSnapshot["panes"][number] | undefined): string {
 
 const LAYER_STATUS: Record<LayerState["status"], string> = { shown: "", absent: "absent", "not-applicable": "not applicable", invalid: "invalid" };
 
+const SPEEDS = [0.1, 0.25, 0.5, 1, 2];
+/** The candidate's front faces +Z, where azimuth 0 looks from. */
+const SIDES = [["Front", 0], ["Side", 90], ["Back", 180]] as const;
+
 const STATUS_LABEL: Record<Finding["status"], string> = {
   match: "match",
   mismatch: "mismatch",
@@ -164,7 +169,15 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
   const scene = useRef<ReviewScene | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [problem, setProblem] = useState<{ message: string; unsupported: boolean } | null>(null);
-  const [reference, setReference] = useState<"source" | "previous">("source");
+  // Against the previous revision when there is one to draw: the same level twice shows nothing new.
+  const [chosen, setReference] = useState<"source" | "previous">("previous");
+  const comparable = !!loaded?.previous && loaded.previousLevels.length > 0;
+  const reference = comparable ? chosen : "source";
+  const keys = useRef<Bindings>({});
+  keys.current = {};
+  useHotkeys(keys);
+  // The view outlives a change of the left pane, which builds the scene again.
+  const settled = useRef<{ loaded: Loaded; view: View } | null>(null);
   const [view, setView] = useState<View>(() => ({
     lod: 0,
     forcedLod: null,
@@ -173,7 +186,7 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
     sampleId: null,
     overlays: defaultOverlays(),
   }));
-  const [light, setLight] = useState({ azimuth: 215, elevation: 50, intensity: 1 });
+  const [light, setLight] = useState<Light>({ azimuth: 215, elevation: 50, intensity: 1, follow: true });
   const [findings, setFindings] = useState<Finding[]>([]);
   const [snapshot, setSnapshot] = useState<SceneSnapshot | null>(null);
   // The scene once both panes are loaded, for compose and try-on (#1541).
@@ -207,7 +220,7 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
     element.addEventListener("webglcontextlost", lost);
     let alive = true;
     review.setGame(loaded.exported, loaded.subject);
-    const usePrevious = reference === "previous" && loaded.previous && loaded.previousLevels.length > 0;
+    const usePrevious = reference === "previous";
     const left = usePrevious
       ? { candidate: loaded.previous!, levels: loaded.previousLevels, label: `Revision ${previous!.number}`, clips: loaded.clips }
       : { candidate: loaded.candidate, levels: loaded.levels.filter((level) => level.level === Math.min(...loaded.levels.map((l) => l.level))), label: "Source (LOD0)", clips: loaded.clips };
@@ -227,16 +240,17 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
       const distances = lodDistances(loaded.candidate.lods, loaded.candidate.review?.views ?? []);
       const clips = review.clipNames();
       const humanoid = loaded.subject?.kind === "humanoid";
-      // The whole object at first sight; a small one from the producer's near distance.
-      const start = humanoid ? loaded.exported!.camera.startDistanceMetres : distances.near;
+      // The whole object at first sight, filling the pane; a figure at least from the game's own distance.
+      const whole = review.fitDistance() ?? distances.near;
       const first: View = {
         ...review.view,
-        camera: { ...review.view.camera, kind: loaded.exported ? "game" : "orbit", distance: Math.max(start, review.fitDistance() ?? 0) },
+        camera: { ...review.view.camera, kind: loaded.exported ? "game" : "orbit", distance: humanoid ? Math.max(loaded.exported!.camera.startDistanceMetres, whole) : whole },
         timeline: humanoid
           ? { ...timeline({ mode: "game", state: "attack", duration: sequenceDuration(gameSequence(loaded.subject, "attack")), loop: true }) }
           : timeline({ mode: "clip", clip: clips[0] ?? null, duration: clips[0] ? review.clipDuration(clips[0]) : 0 }),
       };
-      review.setView(first);
+      review.setLight(light);
+      review.setView(settled.current?.loaded === loaded ? settled.current.view : first);
       setFindings(review.compare());
       review.update();
       setView(review.view);
@@ -248,6 +262,7 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
     return () => {
       alive = false;
       element.removeEventListener("webglcontextlost", lost);
+      if (window.__productionReview?.ready) { settled.current = { loaded, view: review.view }; }
       unsubscribe();
       review.dispose();
       scene.current = null;
@@ -315,8 +330,62 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
   const time = t.time;
   const frameNumber = Math.round(time / FRAME_SECONDS);
   const tick = t.mode === "game" && loaded.subject ? (gameSequence(loaded.subject, t.state ?? "")[0]?.tick ?? 0) + frameNumber : null;
+  const sun = sunAzimuth(light, view.camera);
+  // A static prop has nothing to play, so it gets no clock.
+  const animated = clips.length > 0 || states.length > 0;
   const setCamera = (camera: Partial<CameraView>) => apply({ ...view, camera: { ...view.camera, ...camera } });
   const setTimeline = (next: typeof t) => apply({ ...view, timeline: next });
+
+  const play = (source: string) => {
+    const [kind, name] = source.split(/:(.*)/s);
+    setTimeline(kind === "state"
+      ? timeline({ mode: "game", state: name, duration: sequenceDuration(gameSequence(loaded.subject, name)), speed: t.speed, playing: t.playing })
+      : timeline({ mode: "clip", clip: name || null, duration: name ? scene.current?.clipDuration(name) ?? 0 : 0, speed: t.speed, playing: t.playing }));
+  };
+  const playing = t.mode === "game" ? `state:${t.state}` : `clip:${t.clip ?? ""}`;
+  const sources = [...states.map((state) => `state:${state}`), ...["", ...clips].map((clip) => `clip:${clip}`)];
+  const around = <T,>(all: readonly T[], now: T, by: number) => all[(all.indexOf(now) + by + all.length) % all.length];
+  const faster = (by: 1 | -1) => setTimeline({ ...t, speed: SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, SPEEDS.indexOf(t.speed) + by))] });
+  // Turning leaves the game's rig from where it stood: behind the figure, at its resting pitch.
+  const from = view.camera.kind === "game" && loaded.exported
+    ? { azimuth: 180, elevation: (loaded.exported.camera.restingPitchRadians * 180) / Math.PI }
+    : { azimuth: view.camera.azimuth, elevation: view.camera.elevation };
+  const turn = (azimuth: number, elevation = 0) => setCamera({
+    kind: "orbit", azimuth: (from.azimuth + azimuth + 360) % 360, elevation: Math.min(89, Math.max(-60, from.elevation + elevation)),
+  });
+  const zoom = (factor: number) => setCamera({ distance: Math.min(200, Math.max(0.5, view.camera.distance * factor)) });
+  const fit = () => setCamera({ distance: scene.current?.fitDistance() ?? view.camera.distance });
+  const side = SIDES.findIndex(([, azimuth]) => view.camera.kind === "orbit" && Math.abs(view.camera.azimuth - azimuth) < 0.5);
+  const lookFrom = (azimuth: number) => setCamera({ kind: "orbit", azimuth, elevation: 10 });
+  const commentOnView = () => onAnchor(anchorFor(view));
+  if (ready) {
+    keys.current = {
+      ...(animated ? {
+        " ": () => setTimeline({ ...t, playing: !t.playing }),
+        ",": () => setTimeline(step(t, -1)),
+        ".": () => setTimeline(step(t, 1)),
+        j: () => play(around(sources, playing, -1)),
+        k: () => play(around(sources, playing, 1)),
+        s: () => faster(-1),
+        d: () => faster(1),
+      } : {}),
+      ...Object.fromEntries(candidate.lods.map((lod) => [String(lod.level), () => apply({ ...view, forcedLod: lod.level })])),
+      a: () => apply({ ...view, forcedLod: null }),
+      ArrowRight: () => turn(-15),
+      ArrowLeft: () => turn(15),
+      "Shift+ArrowUp": () => turn(0, 10),
+      "Shift+ArrowDown": () => turn(0, -10),
+      "+": () => zoom(1 / 1.15),
+      "=": () => zoom(1 / 1.15),
+      "-": () => zoom(1.15),
+      f: fit,
+      v: () => lookFrom(SIDES[(side + 1) % SIDES.length][1]),
+      g: () => loaded.exported ? setCamera({ kind: "game" }) : false,
+      r: () => comparable ? setReference(reference === "previous" ? "source" : "previous") : false,
+      w: () => layers.some((each) => each.id === "wireframe" && each.status === "shown") ? apply({ ...view, overlays: toggle(view.overlays, "wireframe") }) : false,
+      c: commentOnView,
+    };
+  }
 
   // Absent and inapplicable layers fold away; an invalid one stays in sight, being a problem to report.
   const unavailable = (id: string) => {
@@ -341,9 +410,11 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
 
   return (
     <section className="review3d" aria-labelledby="viewer-heading">
-      <h3 id="viewer-heading">3D review</h3>
+      <h3 id="viewer-heading" className="sr-only">3D review</h3>
       {candidate.review?.instructions && candidate.review.instructions.length > 0 && (
-        <div className="instructions">{candidate.review.instructions.map((line) => <p key={line}>{line}</p>)}</div>
+        <Panel level={4} id="viewer.instructions" className="instructions" title="Instructions" aside="from the producer">
+          {candidate.review.instructions.map((line) => <p key={line}>{line}</p>)}
+        </Panel>
       )}
       {snapshot && textureNote(snapshot.textures) && <p className="problem texture-note" role="status">{textureNote(snapshot.textures)}</p>}
       {/* The stage stays in view while its controls scroll: beside them when there is room, else above them. */}
@@ -353,11 +424,11 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
         <canvas ref={canvas} aria-label={`3D comparison: ${panes[0]?.label ?? "reference"} on the left, ${panes[1]?.label ?? "candidate"} on the right`} data-testid="review-canvas" />
         <span className="pane-label left">{panes[0]?.label} · LOD{panes[0]?.lod}{composed(panes[0])}</span>
         <span className="pane-label right">{panes[1]?.label} · LOD{panes[1]?.lod} {view.forcedLod === null ? "(automatic)" : "(forced)"}{composed(panes[1])}</span>
-        <span className="pane-time">{t.clip ?? (t.mode === "game" ? `game: ${t.state}` : "bind pose")} · {time.toFixed(3)} s · frame {frameNumber}{tick !== null ? ` · tick ${tick}${tick === contactTick ? " (contact)" : ""}` : ""} · {snapshot?.camera.distance.toFixed(1)} m</span>
+        <span className="pane-time">{animated && <>{t.clip ?? (t.mode === "game" ? `game: ${t.state}` : "bind pose")} · {time.toFixed(3)} s · frame {frameNumber}{tick !== null ? ` · tick ${tick}${tick === contactTick ? " (contact)" : ""}` : ""} · </>}{snapshot?.camera.distance.toFixed(1)} m</span>
       </div>
       <div className="stage-actions">
-        <button type="button" className="primary" title="Fills the comment's anchor with this LOD, clip and time, camera and overlays" onClick={() => onAnchor(anchorFor(view))}>Comment on this view</button>
-        <span className="small wheel-hint">{zooming ? "The wheel zooms until the pointer leaves the view." : "Drag to orbit. Click the view to zoom with the wheel, or hold Ctrl."}</span>
+        <button type="button" className="primary" title="Fills the comment's anchor with this LOD, clip and time, camera and overlays" onClick={commentOnView}>Comment on this view</button>
+        <span className="small wheel-hint">{zooming ? "The wheel zooms until the pointer leaves the view." : "Drag or ← → to turn, + − to zoom. The wheel zooms after a click, or with Ctrl."}</span>
       </div>
       </div>
 
@@ -366,25 +437,25 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
           <label><span>Left pane</span>
             <select value={reference} onChange={(event) => setReference(event.target.value as typeof reference)}>
               <option value="source">Source level (LOD0) of this revision</option>
-              {loaded.previous && <option value="previous">Revision {previous?.number} at the same LOD</option>}
+              {comparable && <option value="previous">Revision {previous?.number} at the same LOD</option>}
             </select>
           </label>
           <span className="small">LOD</span>
           <div className="segmented" role="radiogroup" aria-label="Candidate LOD">
-            <button type="button" role="radio" aria-checked={view.forcedLod === null} onClick={() => apply({ ...view, forcedLod: null })}>Auto</button>
+            <button type="button" role="radio" aria-checked={view.forcedLod === null} title="By distance (a)" onClick={() => apply({ ...view, forcedLod: null })}>Auto</button>
             {candidate.lods.map((lod) => (
-              <button key={lod.level} type="button" role="radio" aria-checked={view.forcedLod === lod.level} onClick={() => apply({ ...view, forcedLod: lod.level })}>LOD{lod.level}</button>
+              <button key={lod.level} type="button" role="radio" aria-checked={view.forcedLod === lod.level} title={`Hold LOD${lod.level} (${lod.level})`} onClick={() => apply({ ...view, forcedLod: lod.level })}>LOD{lod.level}</button>
             ))}
           </div>
         </FieldPanel>
 
         <FieldPanel id="viewer.camera" title="Camera">
-          <div className="segmented" role="radiogroup" aria-label="Camera mode">
-            <button type="button" role="radio" aria-checked={view.camera.kind === "game"} disabled={!loaded.exported} onClick={() => setCamera({ kind: "game" })}>Game</button>
+          <div className="segmented" role="radiogroup" aria-label="Camera mode" hidden={!loaded.exported}>
+            <button type="button" role="radio" aria-checked={view.camera.kind === "game"} onClick={() => setCamera({ kind: "game" })}>Game</button>
             <button type="button" role="radio" aria-checked={view.camera.kind === "orbit"} onClick={() => setCamera({ kind: "orbit" })}>Orbit</button>
           </div>
           <div className="presets">
-            <button type="button" className="quiet" title="Show the whole object" onClick={() => setCamera({ distance: scene.current?.fitDistance() ?? view.camera.distance })}>Fit</button>
+            <button type="button" className="quiet" title="Show the whole object (f)" onClick={fit}>Fit</button>
             <button type="button" className="quiet" onClick={() => setCamera({ distance: distances.near })}>Near {distances.near.toFixed(1)} m</button>
             <button type="button" className="quiet" onClick={() => setCamera({ distance: distances.switch })}>Switch {distances.switch.toFixed(1)} m</button>
             <button type="button" className="quiet" onClick={() => setCamera({ distance: distances.far })}>Far {distances.far.toFixed(1)} m</button>
@@ -396,8 +467,8 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
             <input type="range" aria-label="Field of view" min={5} max={90} step={1} value={view.camera.fov} onChange={(event) => setCamera({ fov: Number(event.target.value) })} />
           </label>
           <div className="presets">
-            {([["Front", 180], ["Side", 90], ["Back", 0]] as const).map(([name, azimuth]) => (
-              <button key={name} type="button" className="quiet" onClick={() => setCamera({ kind: "orbit", azimuth, elevation: 10 })}>{name}</button>
+            {SIDES.map(([name, azimuth]) => (
+              <button key={name} type="button" className="quiet" title="v goes through the sides" onClick={() => lookFrom(azimuth)}>{name}</button>
             ))}
           </div>
           {loaded.exported && view.camera.kind === "game" && (view.camera.distance < loaded.exported.camera.distanceRangeMetres[0] || view.camera.distance > loaded.exported.camera.distanceRangeMetres[1]) && (
@@ -405,14 +476,9 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
           )}
         </FieldPanel>
 
-        <FieldPanel id="viewer.time" title="Time">
+        {animated && <FieldPanel id="viewer.time" title="Time">
           <label><span>Plays</span>
-            <select aria-label="Timeline source" value={t.mode === "game" ? `state:${t.state}` : `clip:${t.clip ?? ""}`} onChange={(event) => {
-              const [kind, name] = event.target.value.split(/:(.*)/s);
-              setTimeline(kind === "state"
-                ? timeline({ mode: "game", state: name, duration: sequenceDuration(gameSequence(loaded.subject, name)), speed: t.speed })
-                : timeline({ mode: "clip", clip: name || null, duration: name ? scene.current?.clipDuration(name) ?? 0 : 0, speed: t.speed }));
-            }}>
+            <select aria-label="Timeline source" value={playing} title="j and k go through them" onChange={(event) => play(event.target.value)}>
               {states.length > 0 && <optgroup label="Game samples (the presenter's clips)">{states.map((state) => <option key={state} value={`state:${state}`}>{state}</option>)}</optgroup>}
               <optgroup label="Candidate clips">
                 <option value="clip:">bind pose</option>
@@ -421,11 +487,11 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
             </select>
           </label>
           <div className="transport">
-            <button type="button" aria-label="Previous frame" onClick={() => setTimeline(step(t, -1))}>⏮</button>
-            <button type="button" aria-label={t.playing ? "Pause" : "Play"} onClick={() => setTimeline({ ...t, playing: !t.playing })}>{t.playing ? "⏸" : "▶"}</button>
-            <button type="button" aria-label="Next frame" onClick={() => setTimeline(step(t, 1))}>⏭</button>
-            <select aria-label="Speed" value={t.speed} onChange={(event) => setTimeline({ ...t, speed: Number(event.target.value) })}>
-              {[0.1, 0.25, 0.5, 1, 2].map((speed) => <option key={speed} value={speed}>{speed}×</option>)}
+            <button type="button" aria-label="Previous frame" title="Previous frame (,)" onClick={() => setTimeline(step(t, -1))}>⏮</button>
+            <button type="button" aria-label={t.playing ? "Pause" : "Play"} title={`${t.playing ? "Pause" : "Play"} (Space)`} onClick={() => setTimeline({ ...t, playing: !t.playing })}>{t.playing ? "⏸" : "▶"}</button>
+            <button type="button" aria-label="Next frame" title="Next frame (.)" onClick={() => setTimeline(step(t, 1))}>⏭</button>
+            <select aria-label="Speed" title="s slower, d faster" value={t.speed} onChange={(event) => setTimeline({ ...t, speed: Number(event.target.value) })}>
+              {SPEEDS.map((speed) => <option key={speed} value={speed}>{speed}×</option>)}
             </select>
             {t.mode === "game" && t.state === "attack" && contactTick !== undefined && attack.length > 0 && (
               <button type="button" className="quiet" onClick={() => setTimeline(scrub({ ...t, playing: false }, (contactTick - attack[0].tick) * FRAME_SECONDS))}>Contact frame</button>
@@ -435,10 +501,11 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
             <input type="range" aria-label="Scrub" min={0} max={Math.max(t.duration, 0)} step={FRAME_SECONDS} value={t.time} disabled={t.duration <= 0} onChange={(event) => setTimeline(scrub({ ...t, playing: false }, Number(event.target.value)))} />
           </label>
           {sample && <p className="small">Game sample <code>{sample}</code></p>}
-        </FieldPanel>
+        </FieldPanel>}
 
-        <FieldPanel id="viewer.lighting" title="Lighting" defaultOpen="wide" aside={`${light.azimuth}° · ${light.elevation}° · ×${light.intensity.toFixed(2)}`}>
-          <label><span>Sun azimuth {light.azimuth}°</span><input type="range" aria-label="Sun azimuth" min={0} max={360} value={light.azimuth} onChange={(event) => setLight({ ...light, azimuth: Number(event.target.value) })} /></label>
+        <FieldPanel id="viewer.lighting" title="Lighting" defaultOpen="wide" aside={`${Math.round(sun)}° · ${light.elevation}° · ×${light.intensity.toFixed(2)}`}>
+          <label className="inline"><input type="checkbox" checked={light.follow} onChange={() => setLight({ ...light, follow: !light.follow, azimuth: Math.round(sun) })} /> Sun follows the camera</label>
+          <label><span>Sun azimuth {Math.round(sun)}°</span><input type="range" aria-label="Sun azimuth" min={0} max={360} value={Math.round(sun)} onChange={(event) => setLight({ ...light, follow: false, azimuth: Number(event.target.value) })} /></label>
           <label><span>Sun elevation {light.elevation}°</span><input type="range" aria-label="Sun elevation" min={5} max={90} value={light.elevation} onChange={(event) => setLight({ ...light, elevation: Number(event.target.value) })} /></label>
           <label><span>Intensity {light.intensity.toFixed(2)}</span><input type="range" aria-label="Light intensity" min={0.2} max={2} step={0.05} value={light.intensity} onChange={(event) => setLight({ ...light, intensity: Number(event.target.value) })} /></label>
         </FieldPanel>

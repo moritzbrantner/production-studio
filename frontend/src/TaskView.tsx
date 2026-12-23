@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
 import {
-  api, ApiError, type Anchor, type ArtifactRef, type AuditEvent, type Comment, type Project, type Revision, type Task, type Verdict,
+  api, ApiError, type Anchor, type ArtifactRef, type AuditEvent, type Comment, type Project, type Revision, type Summary, type Task, type Verdict,
 } from "./api";
 import { shortActor, STATE_LABEL } from "./App";
 import { Panel } from "./panel";
@@ -33,6 +33,7 @@ const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 12) : "—
 const when = (at: number) => new Date(at * 1000).toLocaleString();
 const size = (bytes: number) => bytes < 1024 ? `${bytes} B` : bytes < 1 << 20 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / (1 << 20)).toFixed(1)} MiB`;
 
+type Check = Revision["manifest"]["technical"][number];
 type Refusal = { kind: string; message: string };
 
 /** A field further down, centred and focused; a closed section holding it opens first. */
@@ -41,15 +42,19 @@ function jumpTo(id: string) {
   if (!field) { return; }
   const closed = field.closest<HTMLElement>("[hidden]");
   if (closed) { document.querySelector<HTMLButtonElement>(`[aria-controls="${closed.id}"]`)?.click(); }
-  requestAnimationFrame(() => { field.scrollIntoView({ block: "center" }); field.focus({ preventScroll: true }); });
+  const go = () => { field.scrollIntoView({ block: "center" }); field.focus({ preventScroll: true }); };
+  if (closed) { requestAnimationFrame(go); } else { go(); }
 }
 
-export function TaskView({ token, project, route, onChanged, onUnauthorized }: {
+export function TaskView({ token, project, route, onChanged, onUnauthorized, next, onNext }: {
   token: string;
   project: Project;
   route: Route;
   onChanged: () => void;
   onUnauthorized: (reason: string) => void;
+  /** The task the queue would open next, offered once this one is decided. */
+  next: Summary | null;
+  onNext: () => void;
 }) {
   const [task, setTask] = useState<Task | null>(null);
   const [events, setEvents] = useState<AuditEvent[]>([]);
@@ -127,6 +132,15 @@ export function TaskView({ token, project, route, onChanged, onUnauthorized }: {
     }
   }, [load, onChanged, onUnauthorized]);
 
+  // Deciding ends the work here: the button that goes on takes the focus the decision's button had.
+  const undecided = task !== null && (task.state === "pending" || task.state === "in_review");
+  const wasUndecided = useRef(false);
+  const nextButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (wasUndecided.current && !undecided && !refusal) { nextButton.current?.focus({ preventScroll: true }); }
+    wasUndecided.current = undecided;
+  }, [undecided, refusal]);
+
   // While another revision's viewer loads, its box keeps the height it had (studio.css), so the page does not jump.
   const loaded = task !== null && route.revision !== null;
   useEffect(() => {
@@ -150,6 +164,9 @@ export function TaskView({ token, project, route, onChanged, onUnauthorized }: {
   const isLatest = viewed.number === latest.number;
   const previous = viewed.based_on ? task.revisions.find((revision) => revision.number === viewed.based_on) ?? null : null;
   const decision = [...task.decisions].reverse().find((candidate) => candidate.revision === viewed.number) ?? null;
+  // What was asked of the producer before this revision: its last decision that was no approval, and that revision's comments.
+  const asked = [...task.decisions].reverse().find((candidate) => candidate.revision < viewed.number && candidate.verdict !== "approve") ?? null;
+  const askedComments = task.comments.filter((comment) => comment.role === "reviewer" && comment.revision === (asked?.revision ?? viewed.based_on));
   const failing = viewed.manifest.technical.filter((check) => check.status === "fail");
   const reviewer = project.role === "reviewer";
   const open = isLatest && (task.state === "pending" || task.state === "in_review");
@@ -201,6 +218,20 @@ export function TaskView({ token, project, route, onChanged, onUnauthorized }: {
       )}
       {integrated && isLatest && <p className="small">Integrated revision {integrated.revision} at <code>{integrated.reference}</code>.</p>}
       {!isLatest && !decision && <p className="small">No decision was made on this revision before it was superseded.</p>}
+
+      {(asked?.note || askedComments.length > 0) && (
+        <section className="asked" aria-label="What was asked before this revision">
+          <strong>Asked for on revision {asked?.revision ?? viewed.based_on}</strong>
+          {asked?.note && <p className="body">{asked.note}</p>}
+          {askedComments.map((comment) => (
+            <p key={comment.id} className="body">
+              {anchorText(comment.anchor).map((part) => <span key={part} className="chip">{part}</span>)}
+              {comment.body}{" "}
+              <a className="small" href={formatRoute({ project: project.id, task: task.id, revision: comment.revision, comment: comment.id })}>on r{comment.revision}</a>
+            </p>
+          ))}
+        </section>
+      )}
 
       <div ref={viewerBox} className="viewer-box">
         <ViewerBoundary key={viewed.identity} token={token} project={project.id} revision={viewed}>
@@ -300,10 +331,16 @@ export function TaskView({ token, project, route, onChanged, onUnauthorized }: {
           <DecisionForm
             busy={busy}
             otherHasIt={otherHasIt ? shortActor(task.reviewer!) : null}
-            failing={failing.length}
+            failing={failing}
             revision={viewed.number}
             onDecide={(verdict, note) => act(`${VERDICT_LABEL[verdict]}: revision ${viewed.number}.`, () => api.decide(token, project.id, task.id, viewed.number, verdict, note))}
           />
+        )}
+        {isLatest && !open && reviewer && next && (
+          <p className="next-up">
+            <button ref={nextButton} type="button" className="primary" onClick={onNext} aria-keyshortcuts="n">Review next <kbd>n</kbd></button>{" "}
+            <span className="small">{next.asset}</span>
+          </p>
         )}
       </section>
     </article>
@@ -327,7 +364,7 @@ function RefusalBanner({ refusal, latest, viewed, hrefLatest }: { refusal: Refus
 function DecisionForm({ busy, otherHasIt, failing, revision, onDecide }: {
   busy: boolean;
   otherHasIt: string | null;
-  failing: number;
+  failing: Check[];
   revision: number;
   onDecide: (verdict: Verdict, note: string) => void;
 }) {
@@ -339,15 +376,15 @@ function DecisionForm({ busy, otherHasIt, failing, revision, onDecide }: {
   return (
     <form className="decide" onSubmit={(event) => event.preventDefault()}>
       {otherHasIt && <p className="small">{otherHasIt} has claimed this revision; your decision would be refused.</p>}
-      {failing > 0 && <p id="approve-blocked" className="small">Approval is blocked while a technical check fails.</p>}
+      {failing.length > 0 && <p id="approve-blocked" className="small blocked">Approval is blocked: {failing.map((check) => `${check.name}${check.detail ? ` (${check.detail})` : ""}`).join("; ")}.</p>}
       <div className="decide-row">
         <label className={`note${noteOpen || note ? " open" : ""}`}>
           <span className="sr-only">Decision note</span>
           <textarea ref={field} rows={1} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Decision note: what the producer should know" />
         </label>
         <div className="verdicts" role="group" aria-label={`Decide revision ${revision}`}>
-          <button type="button" className="primary approve" disabled={busy || failing > 0} onClick={() => onDecide("approve", note)}
-            aria-label={`Approve revision ${revision}`} aria-describedby={failing > 0 ? "approve-blocked" : undefined}>
+          <button type="button" className="primary approve" disabled={busy || failing.length > 0} onClick={() => onDecide("approve", note)}
+            aria-label={`Approve revision ${revision}`} aria-describedby={failing.length > 0 ? "approve-blocked" : undefined}>
             Approve
           </button>
           <button type="button" className="primary changes" disabled={busy} onClick={() => onDecide("request_changes", note)} aria-label="Request changes">

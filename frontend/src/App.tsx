@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { api, ApiError, describe, storedToken, storeToken, type Project, type Summary, type TaskState } from "./api";
+import { Shortcuts, useHotkeys, type Bindings } from "./hotkeys";
 import { smallScreen, usePanel } from "./panel";
-import { KIND_FILTERS, matchesKind, type KindFilter } from "./queue";
+import { arrange, DEFAULT_VIEW, groupTasks, KIND_FILTERS, matchesState, neighbour, ORDERS, parseView, splitAsset, STATE_FILTERS, type QueueView } from "./queue";
 import { formatRoute, parseRoute, type Route } from "./route";
 import { TaskView } from "./TaskView";
 
@@ -13,19 +14,6 @@ export const STATE_LABEL: Record<TaskState, string> = {
   rejected: "Rejected",
   approved: "Approved",
 };
-
-type StateFilter = "open" | TaskState | "all";
-type Assignment = "all" | "mine" | "unassigned";
-
-const STATE_FILTERS: { value: StateFilter; label: string }[] = [
-  { value: "open", label: "Awaiting a decision" },
-  { value: "pending", label: "Pending" },
-  { value: "in_review", label: "In review" },
-  { value: "changes_requested", label: "Changes requested" },
-  { value: "rejected", label: "Rejected" },
-  { value: "approved", label: "Approved" },
-  { value: "all", label: "Every task" },
-];
 
 /** A development sign-in link carries the token in the fragment (`#token=…`); keep it in this tab only. */
 function takeFragmentToken(): string | null {
@@ -135,6 +123,7 @@ export function App() {
             </select>
           </label>
         )}
+        <Shortcuts />
         {/* On a phone the identity is a short label; the full ID and the account link open below it. */}
         <span className={`who${project ? " collapsible" : ""}${identityOpen ? " open" : ""}`}>
           {project && (
@@ -221,17 +210,25 @@ function Workspace({ token, project, route, onUnauthorized }: {
 }) {
   const [tasks, setTasks] = useState<Summary[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [stateFilter, setStateFilter] = useState<StateFilter>("open");
-  const [assignment, setAssignment] = useState<Assignment>("all");
-  const [assetFilter, setAssetFilter] = useState("");
-  const [kindFilter, setKindFilter] = useState<KindFilter>("all");
+  // The filters and the order are remembered in this browser; a search is not.
+  const [view, setView] = useState<QueueView>(rememberedView);
+  const [search, setSearch] = useState("");
+  const show = (change: Partial<QueueView>) => setView((now) => {
+    const next = { ...now, ...change };
+    try { localStorage.setItem(VIEW_KEY, JSON.stringify(next)); } catch { /* private mode: not remembered */ }
+    return next;
+  });
   const [generation, setGeneration] = useState(0);
   const refresh = useCallback(() => setGeneration((value) => value + 1), []);
   // Phone only (studio.css): the queue shows when no task is open; opening a task folds it away.
   const [queueOpen, setQueueOpen] = useState(route.task === null);
   useEffect(() => { setQueueOpen(route.task === null); }, [route.task]);
   const [filtersOpen, toggleFilters] = usePanel("queue.filters", false);
-  const activeFilters = Number(stateFilter !== "open") + Number(assignment !== "all") + Number(assetFilter !== "") + Number(kindFilter !== "all");
+  const [moreOpen, toggleMore] = usePanel("queue.more", false);
+  // Wide screen only: the queue as a narrow strip, leaving its room to the task.
+  const [sidebarOpen, toggleSidebar] = usePanel("queue.sidebar", true);
+  const moreFilters = Number(view.assigned !== "all") + Number(view.kind !== "all") + Number(view.checks !== "all");
+  const activeFilters = moreFilters + Number(view.status !== "open") + Number(search.trim() !== "");
 
   useEffect(() => {
     let alive = true;
@@ -247,41 +244,45 @@ function Workspace({ token, project, route, onUnauthorized }: {
     return () => { alive = false; clearInterval(timer); };
   }, [token, project.id, generation, onUnauthorized]);
 
-  const shown = useMemo(() => (tasks ?? [])
-    .filter((task) => stateFilter === "all" || (stateFilter === "open" ? task.state === "pending" || task.state === "in_review" : task.state === stateFilter))
-    .filter((task) => assignment === "all" || (assignment === "mine" ? task.reviewer === project.actor : task.reviewer === null))
-    .filter((task) => !assetFilter || task.asset.toLowerCase().includes(assetFilter.toLowerCase()))
-    .filter((task) => matchesKind(task, kindFilter))
-    // The next task to review first: mine in review, then unclaimed pending, oldest change first.
-    .sort((a, b) => rank(a, project.actor) - rank(b, project.actor) || a.updated_at - b.updated_at || a.id - b.id),
-  [tasks, stateFilter, assignment, assetFilter, kindFilter, project.actor]);
+  const shown = useMemo(() => arrange(tasks ?? [], view, search, project.actor), [tasks, view, search, project.actor]);
 
-  const next = shown.find((task) => task.state === "pending" || (task.state === "in_review" && task.reviewer === project.actor));
-  const openNext = useCallback(() => {
-    if (next) { location.hash = formatRoute({ project: project.id, task: next.id, revision: next.revision }); }
-  }, [next, project.id]);
+  // A kit's tasks stand together; "next" and "previous" follow the list as it is seen.
+  const groups = useMemo(() => view.grouped ? groupTasks(shown) : shown.map((task) => ({ group: String(task.id), tasks: [task] })), [shown, view.grouped]);
+  const listed = useMemo(() => groups.flatMap((each) => each.tasks), [groups]);
+  const place = listed.findIndex((task) => task.id === route.task);
+  const lastPlace = useRef(0);
+  useEffect(() => { if (place >= 0) { lastPlace.current = place; } }, [place]);
+  const reviewable = (task: Summary) => task.state === "pending" || (task.state === "in_review" && task.reviewer === project.actor);
+  const next = neighbour(listed, route.task, lastPlace.current, 1, reviewable);
+  const previous = neighbour(listed, route.task, lastPlace.current, -1, reviewable);
+  const open = useCallback((task: Summary | null) => {
+    if (task) { location.hash = formatRoute({ project: project.id, task: task.id, revision: task.revision }); }
+  }, [project.id]);
 
   // The open task stays in sight in the queue, however it was opened: a link, "n" or a click.
   const list = useRef<HTMLUListElement>(null);
   const currentListed = shown.some((task) => task.id === route.task);
   useEffect(() => {
     if (!smallScreen()) { list.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" }); }
-  }, [route.task, currentListed]);
+  }, [route.task, currentListed, sidebarOpen, view]);
 
-  // "n" opens the next task to review, unless the reviewer is typing.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement;
-      if (event.key !== "n" || event.ctrlKey || event.metaKey || event.altKey || target.closest("input, textarea, select")) { return; }
-      event.preventDefault();
-      openNext();
-    };
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }, [openNext]);
+  const searchBox = useRef<HTMLInputElement>(null);
+  const keys = useRef<Bindings>({});
+  keys.current = {
+    n: () => open(next),
+    p: () => open(previous),
+    b: toggleSidebar,
+    "/": () => {
+      if (!sidebarOpen) { toggleSidebar(); }
+      if (!filtersOpen && smallScreen()) { toggleFilters(); }
+      // Shown again only after this render.
+      setTimeout(() => searchBox.current?.select());
+    },
+  };
+  useHotkeys(keys);
 
   return (
-    <main className="workspace">
+    <main className={`workspace${sidebarOpen ? "" : " slim"}`}>
       <nav className={`queue${queueOpen ? " open" : ""}`} aria-label={`${project.title} review queue`}>
         {/* Phone only: the queue folds away while a task is open, and the filters behind their own toggle. */}
         <div className="queue-head">
@@ -292,64 +293,71 @@ function Workspace({ token, project, route, onUnauthorized }: {
             Filters{activeFilters > 0 && <span className="small"> · {activeFilters} on</span>}
           </button>
         </div>
-        <div id="queue-filters" className={`filters${filtersOpen ? " open" : ""}`}>
-          <label>
-            <span>Status</span>
-            <select value={stateFilter} onChange={(event) => setStateFilter(event.target.value as StateFilter)}>
-              {STATE_FILTERS.map((filter) => <option key={filter.value} value={filter.value}>{filter.label}</option>)}
-            </select>
-          </label>
-          <label>
-            <span>Assigned</span>
-            <select value={assignment} onChange={(event) => setAssignment(event.target.value as Assignment)}>
-              <option value="all">Anyone or nobody</option>
-              <option value="mine">To me</option>
-              <option value="unassigned">Unassigned</option>
-            </select>
-          </label>
-          <label>
-            <span>Kind</span>
-            <select value={kindFilter} onChange={(event) => setKindFilter(event.target.value as KindFilter)}>
-              {KIND_FILTERS.map((filter) => <option key={filter.value} value={filter.value}>{filter.label}</option>)}
-            </select>
-          </label>
-          <label>
-            <span>Asset</span>
-            <input type="search" placeholder="figure/ranger" value={assetFilter} onChange={(event) => setAssetFilter(event.target.value)} />
-          </label>
+        <div className="queue-actions">
+          <button type="button" className="sidebar-toggle" aria-expanded={sidebarOpen} onClick={toggleSidebar}
+            title={`${sidebarOpen ? "Hide" : "Show"} the queue (b)`} aria-label={`${sidebarOpen ? "Hide" : "Show"} the queue`}>{sidebarOpen ? "«" : "»"}</button>
+          <button className="primary next" disabled={!next} onClick={() => open(next)} aria-keyshortcuts="n" title="n opens the next task, p the previous one">
+            <span className="next-label">Review next </span><kbd>n</kbd>
+          </button>
         </div>
-        <button className="primary next" disabled={!next} onClick={openNext} aria-keyshortcuts="n">
-          Review next <kbd>n</kbd>
-        </button>
+        <div id="queue-filters" className={`filters${filtersOpen ? " open" : ""}`}>
+          <label className="wide">
+            <span className="sr-only">Search</span>
+            <input ref={searchBox} type="search" placeholder="Search: barrel garden, #12" value={search} onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={(event) => { if (event.key === "Escape") { setSearch(""); event.currentTarget.blur(); } }} />
+          </label>
+          <Choice label="Status" value={view.status} options={STATE_FILTERS.map((each) => ({ ...each, label: `${each.label} (${(tasks ?? []).filter((task) => matchesState(task, each.value)).length})` }))}
+            onChoose={(status) => show({ status })} />
+          <Choice label="Order" value={view.order} options={ORDERS} onChoose={(order) => show({ order })} />
+          <div className="wide filter-row">
+            <button type="button" className="quiet more-toggle" aria-expanded={moreOpen} aria-controls="queue-more" onClick={toggleMore}>
+              {moreOpen ? "Fewer filters" : "More filters"}{moreFilters > 0 && ` (${moreFilters} on)`}
+            </button>
+            {activeFilters > 0 && <button type="button" className="quiet" onClick={() => { setSearch(""); show({ ...DEFAULT_VIEW, order: view.order, grouped: view.grouped }); }}>Reset</button>}
+          </div>
+          <div id="queue-more" className="wide more" hidden={!moreOpen}>
+            <Choice label="Checks" value={view.checks} options={[{ value: "all", label: "Passing or failing" }, { value: "passing", label: "All pass" }, { value: "failing", label: "Some fail" }]} onChoose={(checks) => show({ checks })} />
+            <Choice label="Assigned" value={view.assigned} options={[{ value: "all", label: "Anyone or nobody" }, { value: "mine", label: "To me" }, { value: "unassigned", label: "Unassigned" }]} onChoose={(assigned) => show({ assigned })} />
+            <Choice label="Kind" value={view.kind} options={KIND_FILTERS} onChoose={(kind) => show({ kind })} />
+            <label className="inline"><input type="checkbox" checked={view.grouped} onChange={() => show({ grouped: !view.grouped })} /> Group by kit</label>
+          </div>
+        </div>
         {problem && <p className="problem" role="alert">{problem}</p>}
         {tasks === null && !problem && <p className="small">Loading tasks…</p>}
         <p className="small queue-count" aria-live="polite">{tasks && `${shown.length} of ${tasks.length} tasks`}</p>
         <ul id="queue-tasks" className="tasks" ref={list}>
-          {shown.map((task) => {
-            const current = route.task === task.id;
-            return (
-              <li key={task.id}>
-                <a
-                  className={current ? "current" : undefined}
-                  aria-current={current ? "page" : undefined}
-                  href={formatRoute({ project: project.id, task: task.id, revision: task.revision })}
-                >
-                  <span className="asset">{breakable(task.asset)}</span>
-                  <span className={`state ${task.state}`}>{STATE_LABEL[task.state]}</span>
-                  <span className="meta">
-                    #{task.id} · r{task.revision}{task.established ? " · established" : ""} · {task.reviewer ? (task.reviewer === project.actor ? "assigned to me" : shortActor(task.reviewer)) : "unassigned"}
-                  </span>
-                  {task.failed_checks > 0
-                    ? <span className="checks failing">{task.failed_checks} of {task.checks} checks failing</span>
-                    : <span className="checks">{task.checks} checks pass</span>}
-                </a>
-              </li>
-            );
-          })}
+          {tasks !== null && shown.length === 0 && <li className="small">No task matches{activeFilters > 0 ? " these filters" : ""}.</li>}
+          {groups.map(({ group, tasks: members }) => (
+            <Fragment key={group}>
+              {members.length > 1 && <li className="group">{group} <span className="small">{members.length}</span></li>}
+              {members.map((task) => {
+                const current = route.task === task.id;
+                const { prefix, name } = splitAsset(task.asset);
+                return (
+                  <li key={task.id}>
+                    <a
+                      className={current ? "current" : undefined}
+                      aria-current={current ? "page" : undefined}
+                      title={task.asset}
+                      href={formatRoute({ project: project.id, task: task.id, revision: task.revision })}
+                    >
+                      <span className="asset">{members.length > 1 ? <><span className="sr-only">{prefix}</span>{breakable(name)}</> : breakable(task.asset)}</span>
+                      {/* Pending is what the queue is for; only another state needs saying. */}
+                      <span className={`state ${task.state}${task.state === "pending" ? " sr-only" : ""}`}>{STATE_LABEL[task.state]}</span>
+                      <span className="meta">
+                        #{task.id} · r{task.revision}{task.established ? " · established" : ""}{task.reviewer ? ` · ${task.reviewer === project.actor ? "assigned to me" : shortActor(task.reviewer)}` : ""}
+                      </span>
+                      {task.failed_checks > 0 && <span className="checks failing">{task.failed_checks} of {task.checks} checks failing</span>}
+                    </a>
+                  </li>
+                );
+              })}
+            </Fragment>
+          ))}
         </ul>
       </nav>
       {route.task !== null
-        ? <TaskView key={route.task} token={token} project={project} route={route} onChanged={refresh} onUnauthorized={onUnauthorized} />
+        ? <TaskView key={route.task} token={token} project={project} route={route} onChanged={refresh} onUnauthorized={onUnauthorized} next={next} onNext={() => open(next)} />
         : (
           <section className="empty">
             <h2>{next ? "Ready when you are" : "Nothing waits for review"}</h2>
@@ -360,16 +368,26 @@ function Workspace({ token, project, route, onUnauthorized }: {
   );
 }
 
+const VIEW_KEY = "production-studio.queue";
+
+function rememberedView(): QueueView {
+  try { return parseView(localStorage.getItem(VIEW_KEY)); } catch { return DEFAULT_VIEW; }
+}
+
+function Choice<T extends string>({ label, value, options, onChoose }: { label: string; value: T; options: { value: T; label: string }[]; onChoose: (value: T) => void }) {
+  return (
+    <label>
+      <span>{label}</span>
+      <select value={value} onChange={(event) => onChoose(event.target.value as T)}>
+        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
+    </label>
+  );
+}
+
 /** An asset ID that wraps after its separators rather than inside a word. */
 function breakable(asset: string): ReactNode {
   return asset.split(/(?<=[./_-])/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>);
-}
-
-function rank(task: Summary, me: string): number {
-  if (task.state === "in_review" && task.reviewer === me) { return 0; }
-  if (task.state === "pending") { return 1; }
-  if (task.state === "in_review") { return 2; }
-  return 3;
 }
 
 /** `reviewer:https://id.example#alice` → `alice`; the full ID stays in the tooltip of history rows. */

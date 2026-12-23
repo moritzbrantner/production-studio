@@ -167,7 +167,7 @@ export default function Wardrobe({ token, project, asset, source, review, refere
   useEffect(() => { window.__productionWardrobe = state; });
 
   if (!source.catalogue || !catalogue) {
-    return <section className="wardrobe" data-testid="wardrobe"><h4>Compose and try on</h4><p className="small layer-reason" data-catalogue-problem>No catalogue: {source.catalogue === null ? source.reason : ""}</p></section>;
+    return <section className="wardrobe" data-testid="wardrobe"><p className="small layer-reason" data-catalogue-problem>Compose and try on is not available: {source.catalogue === null ? source.reason : ""}</p></section>;
   }
   const visible = (id: string) => shown[id] !== false;
   const offered = sockets.filter((choice) => choice.status === "offered");

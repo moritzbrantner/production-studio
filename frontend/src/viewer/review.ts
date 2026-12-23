@@ -586,15 +586,36 @@ export function boxOf(points: readonly (readonly number[])[]): Box {
   return { min, max };
 }
 
+/** A shape's room around a vertical axis through the camera's target: its radius, and how far it reaches above and below. */
+export type Reach = { radius: number; above: number; below: number };
+
 /**
- * How far a camera looking at `target` stands so that the whole box is in its picture from every side:
- * the sphere around the target through the box's farthest corner, with a little air around it.
+ * How far away a camera sees the whole shape, from every side at this elevation, with a little air
+ * around it: the cylinder it turns in must fit the picture's width and height.
  */
-export function fitDistance(box: Box, target: Vec3, fovDegrees: number, aspect: number): number {
-  const reach = [0, 1, 2].map((i) => Math.max(Math.abs(box.min[i] - target[i]), Math.abs(box.max[i] - target[i])));
-  const vertical = (fovDegrees * Math.PI) / 360;
-  const narrower = Math.min(vertical, Math.atan(Math.tan(vertical) * aspect));
-  return (Math.hypot(...reach) / Math.sin(narrower)) * 1.05;
+export function fitDistance(reach: Reach, elevationDegrees: number, fovDegrees: number, aspect: number): number {
+  const elevation = (elevationDegrees * Math.PI) / 180;
+  const vertical = Math.tan((fovDegrees * Math.PI) / 360);
+  let distance = reach.radius / Math.sin(Math.atan(vertical * aspect));
+  for (const toward of [-reach.radius, reach.radius]) {
+    for (const height of [-reach.below, reach.above]) {
+      const up = height * Math.cos(elevation) - toward * Math.sin(elevation);
+      const nearer = toward * Math.cos(elevation) + height * Math.sin(elevation);
+      distance = Math.max(distance, Math.abs(up) / vertical + nearer);
+    }
+  }
+  return distance * 1.08;
+}
+
+/** The sun beside the camera, as the game's rig has it: behind the player's right shoulder. */
+export const SUN_BESIDE_CAMERA = 35;
+
+export type Light = { azimuth: number; elevation: number; intensity: number; follow: boolean };
+
+/** Where the sun stands: its own azimuth, or beside the camera (the game's rig looks from azimuth 180). */
+export function sunAzimuth(light: Light, camera: Pick<CameraView, "kind" | "azimuth">): number {
+  if (!light.follow) { return light.azimuth; }
+  return ((((camera.kind === "game" ? 180 : camera.azimuth) + SUN_BESIDE_CAMERA) % 360) + 360) % 360;
 }
 
 export function union(boxes: Box[]): Box | null {

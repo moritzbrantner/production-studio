@@ -67,17 +67,26 @@ a { color: var(--lapis); }
 .workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(16rem, 24vw, 21rem) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .queue { display: flex; flex-direction: column; min-height: 0; padding: 0.5rem 0 0 0.75rem; border-right: 1px solid var(--lichen); background: var(--vellum); }
 .filters { display: grid; grid-template-columns: 1fr 1fr; gap: 0 0.5rem; }
+.filters .wide { grid-column: 1 / -1; }
 .filters label { margin: 0.15rem 0; min-width: 0; }
+.filter-row { display: flex; justify-content: space-between; }
+.filters .more:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 0 0.5rem; align-items: end; }
+.queue-actions { display: flex; gap: 0.4rem; margin-bottom: 0.4rem; }
+.queue-actions .next { flex: 1; }
+.sidebar-toggle { font: inherit; font-weight: 800; line-height: 1; padding: 0 0.6rem; border: 1px solid var(--stone); border-radius: 3px; background: var(--paper); color: var(--moss); cursor: pointer; }
 .filters input, .filters select { font-size: 0.88rem; padding: 0.25rem 0.3rem; text-overflow: ellipsis; }
 .queue > :not(.tasks) { flex: none; margin-right: 0.75rem; }
-.queue .next { margin-block: 0.4rem 0; }
 .queue-count { margin-block: 0.3rem; }
-.tasks { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scroll-padding: 0.5rem; list-style: none; margin: 0; padding: 0 0.4rem 0.75rem 0; display: grid; align-content: start; gap: 0.35rem; }
-.tasks a { display: grid; grid-template-columns: 1fr auto; gap: 0.1rem 0.5rem; padding: 0.5rem 0.6rem; border: 1px solid var(--lichen); border-left: 5px solid var(--lichen); border-radius: 3px; background: var(--paper); color: inherit; text-decoration: none; }
+.tasks { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scroll-padding: 2.2rem 0 0.5rem; list-style: none; margin: 0; padding: 0 0.4rem 0.75rem 0; display: grid; align-content: start; gap: 0.35rem; }
+.tasks a { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 0.5rem; padding: 0.3rem 0.5rem; border: 1px solid var(--lichen); border-left: 5px solid var(--lichen); border-radius: 3px; background: var(--paper); color: inherit; text-decoration: none; }
+.tasks .group { position: sticky; top: 0; z-index: 1; padding: 0.25rem 0; background: var(--vellum); font-size: 0.88rem; font-weight: 800; overflow-wrap: anywhere; }
 .tasks a:hover { border-color: var(--stone); }
 .tasks a.current { border-left-color: var(--lapis); background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.12); }
 .tasks .asset { font-weight: 800; overflow-wrap: anywhere; }
-.tasks .meta, .tasks .checks { grid-column: 1 / -1; font-size: 0.82rem; color: var(--stone); }
+.tasks .state { grid-area: 1 / 2; }
+.tasks .meta, .tasks .checks { font-size: 0.82rem; color: var(--stone); }
+.tasks .meta { grid-column: 1; }
+.tasks .checks { grid-column: 2; text-align: right; }
 .tasks .checks.failing { color: var(--blood); font-weight: 500; }
 
 .state { display: inline-block; align-self: start; padding: 0 0.45rem; border-radius: 99px; font-size: 0.78rem; font-weight: 800; white-space: nowrap; background: var(--lichen); }
@@ -129,6 +138,12 @@ a { color: var(--lapis); }
 .verdict.request_changes { background: #f6e3bf; }
 .verdict.reject { background: #f7dfe0; }
 
+/* The request this revision answers, above the picture that has to show it. */
+.asked { padding: 0.4rem 0.7rem; border-left: 4px solid var(--amber); background: #f6e3bf; }
+.asked .body { margin: 0.15rem 0 0; white-space: pre-wrap; }
+.next-up { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; }
+.blocked { color: var(--blood); }
+
 /* The decision stays below the scrolling task, covering nothing. */
 .task > .decision { flex: none; z-index: 4; padding: 0.5rem 1.5rem; background: var(--paper); border-top: 3px solid var(--survey); box-shadow: 0 -2px 8px rgb(0 0 0 / 0.12); }
 .task > .decision:not(:has(p, form, [role="alert"])) { display: none; }
@@ -163,6 +178,8 @@ a { color: var(--lapis); }
 /* 3D review (#1435) */
 .review3d h4 { font-size: 0.95rem; margin: 0.6rem 0 0.25rem; }
 .review3d .instructions { margin: 0.2rem 0; padding: 0.3rem 0.6rem; border-left: 4px solid var(--survey); background: var(--vellum); font-size: 0.95rem; }
+.review3d .instructions h4 { margin: 0; font-size: 0.9rem; }
+.segmented[hidden] { display: none; }
 .review3d .instructions p { margin: 0.1rem 0; }
 .review-desk { margin: 0.5rem 0; }
 /* The task's own top padding counts as visible area, so the stage goes that much higher. */
@@ -187,7 +204,7 @@ a { color: var(--lapis); }
 .pane-label, .pane-time { position: absolute; padding: 0.1rem 0.5rem; border-radius: 3px; background: rgb(0 0 0 / 0.55); color: #fff; font-size: 0.85rem; font-weight: 500; pointer-events: none; }
 .pane-label.left { top: 0.4rem; left: 0.4rem; }
 .pane-label.right { top: 0.4rem; left: calc(50% + 0.4rem); }
-.pane-time { bottom: 0.4rem; left: 50%; transform: translateX(-50%); white-space: nowrap; }
+.pane-time { bottom: 0.4rem; left: 0.4rem; max-width: calc(100% - 0.8rem); }
 .controls { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0.4rem 0.8rem; }
 .controls fieldset { border: 1px solid var(--lichen); border-radius: 3px; margin: 0; padding: 0.3rem 0.6rem 0.5rem; min-width: 0; }
 .controls legend { font-weight: 800; font-size: 0.9rem; }
@@ -258,6 +275,25 @@ a { color: var(--lapis); }
 .who-details { display: flex; gap: 0.8rem; align-items: center; }
 .who-toggle, .queue-head, .small-only { display: none; }
 
+/* The queue folded to a strip: what is left opens it again and goes on to the next task. */
+@media (min-width: 801px) {
+  .workspace.slim { grid-template-columns: 3.4rem minmax(0, 1fr); }
+  .slim .queue { padding: 0.5rem 0.4rem; }
+  .slim .queue > :not(.queue-actions) { display: none; }
+  .slim .queue-actions { flex-direction: column; margin-right: 0; }
+  .slim .queue-actions > * { flex: none; padding: 0.4rem 0; text-align: center; }
+  .slim .next-label { display: none; }
+  .slim .next kbd { margin: 0; }
+}
+
+.shortcuts { width: min(50rem, 94vw); max-width: none; border: 0; border-top: 6px solid var(--survey); border-radius: 4px; padding: 1.2rem 1.5rem; background: var(--paper); color: var(--moss); }
+.shortcuts::backdrop { background: rgb(0 0 0 / 0.45); }
+.shortcut-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 1rem 2rem; margin: 0.8rem 0 1.2rem; }
+.shortcuts dl { margin: 0.3rem 0 0; }
+.shortcuts dl > div { display: grid; grid-template-columns: 6.5rem 1fr; padding: 0.15rem 0; }
+.shortcuts dd { margin: 0; }
+.shortcuts kbd { display: inline-block; min-width: 1.5em; margin-right: 0.25rem; text-align: center; background: var(--vellum); }
+
 /* Phone (#1592): the page scrolls as one document under a slim header, the queue folds away
    while a task is open, task rows take two lines, and the decision is a bar at the bottom. */
 @media (max-width: 800px) {
@@ -289,17 +325,20 @@ a { color: var(--lapis); }
   .queue-toggle, .filters-toggle { font: inherit; font-weight: 800; font-size: 0.95rem; padding: 0.25rem 0.5rem; border: 1px solid var(--stone); border-radius: 3px; background: var(--paper); color: var(--moss); cursor: pointer; white-space: nowrap; }
   .queue-toggle::before, .filters-toggle::before { content: "▾ "; color: var(--stone); }
   .queue-toggle[aria-expanded="false"]::before, .filters-toggle[aria-expanded="false"]::before { content: "▸ "; }
-  .queue > button.next { flex: 0 0 auto; width: auto; margin: 0; padding: 0.25rem 0.7rem; }
+  .queue > .queue-actions { flex: 0 0 auto; margin: 0; }
+  .sidebar-toggle, .shortcuts-button, .queue-actions kbd { display: none; }
+  .queue-actions .next { flex: 0 0 auto; width: auto; margin: 0; padding: 0.25rem 0.7rem; }
   .filters:not(.open) { display: none; }
   .queue-count { display: none; }
   .queue:not(.open) .tasks { display: none; }
   .queue .tasks { overflow: visible; padding: 0; gap: 0.25rem; }
-  .tasks a { grid-template-columns: minmax(0, 1fr) auto; gap: 0 0.5rem; padding: 0.3rem 0.5rem; border-left-width: 4px; }
+  .tasks a { border-left-width: 4px; }
+  .tasks .group { position: static; }
   .tasks .asset { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tasks .asset wbr { display: none; }
   .tasks .state { justify-self: end; }
-  .tasks .meta { grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tasks .checks { grid-column: 2; text-align: right; white-space: nowrap; }
+  .tasks .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tasks .checks { white-space: nowrap; }
 
   .task { display: block; }
   .task-scroll { overflow: visible; padding: 0.5rem 0.75rem 1rem; }
