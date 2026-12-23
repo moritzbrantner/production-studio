@@ -13,7 +13,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { ReviewKtx2Loader, transcoderPath, type TextureReport } from "./textures";
 
 import {
-  fitDistance, advance, boxOf, candidateFrame, chooseLod, compareByDesign, compareClips, compareCoincide, gameSequence, ghostPairing, LAYERS,
+  fitDistance, sunAzimuth, type Light, advance, boxOf, candidateFrame, chooseLod, compareByDesign, compareClips, compareCoincide, gameSequence, ghostPairing, LAYERS,
   presentationScale, sampleAt, toReviewFrame, unplace, union,
   type Box, type CameraView, type CandidateManifest, type Finding, type GeometryExport, type LayerCounts, type LayerId, type Measured, type Overlays,
   type Proxy, type Sample, type Shape, type Subject, type TimelineState, type View,
@@ -78,9 +78,11 @@ class Pane {
 
   constructor() {
     this.scene.background = new THREE.Color(0x1c2621);
-    // A metre grid out past the farthest LOD distance.
-    const ground = new THREE.GridHelper(240, 240, 0x5d6b62, 0x34423a);
+    // A metre grid around the model, and ten-metre squares out past the farthest LOD distance, where
+    // metre lines would run together into a band.
+    const ground = new THREE.Group();
     ground.name = "ground";
+    ground.add(new THREE.GridHelper(20, 20, 0x5d6b62, 0x3d4d44), new THREE.GridHelper(240, 24, 0x34423a, 0x34423a));
     this.scene.add(ground, this.hemisphere, this.sun, this.sun.target, this.model, this.game);
   }
 
@@ -276,7 +278,7 @@ export class ReviewScene {
   scale = 1;
   centreY = 0.9;
   sample: Sample | null = null;
-  light = { azimuth: 215, elevation: 50, intensity: 1 };
+  light: Light = { azimuth: 215, elevation: 50, intensity: 1, follow: true };
   /** Compose and try-on state (#1541), the same in both panes: viewer state only. */
   primaryAsset = "";
   partsShown: Record<string, boolean> = {};
@@ -322,6 +324,7 @@ export class ReviewScene {
           elevation: 90 - THREE.MathUtils.radToDeg(spherical.phi),
         },
       };
+      this.applyLight();
       this.notify();
     });
     this.applyLight();
@@ -643,14 +646,14 @@ export class ReviewScene {
     this.update();
   }
 
-  setLight(light: { azimuth: number; elevation: number; intensity: number }) {
+  setLight(light: Light) {
     this.light = light;
     this.applyLight();
     this.wake();
   }
 
   private applyLight() {
-    const a = THREE.MathUtils.degToRad(this.light.azimuth);
+    const a = THREE.MathUtils.degToRad(sunAzimuth(this.light, this.view.camera));
     const e = THREE.MathUtils.degToRad(this.light.elevation);
     for (const pane of this.panes) {
       pane.sun.position.set(Math.sin(a) * Math.cos(e) * 20, Math.sin(e) * 20, Math.cos(a) * Math.cos(e) * 20);
@@ -699,14 +702,27 @@ export class ReviewScene {
     this.controls.update();
     this.syncing = false;
     this.camera.updateProjectionMatrix();
+    this.applyLight();
   }
 
   /** The camera distance that shows the whole of both panes' models, or null before any is loaded. */
   fitDistance(): number | null {
-    const box = union(this.panes.flatMap((pane) => (pane.levels[0]?.meshes ?? []).map((mesh) => worldBox(mesh, true))));
     const { clientWidth, clientHeight } = this.canvas;
-    if (!box || !clientWidth || !clientHeight) { return null; }
-    return fitDistance(box, [0, this.centreY, 0], this.view.camera.fov, clientWidth / 2 / clientHeight);
+    const reach = { radius: 0, above: 0, below: 0 };
+    const point = new THREE.Vector3();
+    for (const pane of this.panes) {
+      for (const mesh of pane.levels[0]?.meshes ?? []) {
+        mesh.updateWorldMatrix(true, false);
+        for (let i = 0; i < mesh.geometry.getAttribute("position").count; i++) {
+          mesh.getVertexPosition(i, point).applyMatrix4(mesh.matrixWorld);
+          reach.radius = Math.max(reach.radius, Math.hypot(point.x, point.z));
+          reach.above = Math.max(reach.above, point.y - this.centreY);
+          reach.below = Math.max(reach.below, this.centreY - point.y);
+        }
+      }
+    }
+    if (reach.radius === 0 || !clientWidth || !clientHeight) { return null; }
+    return Math.max(0.5, fitDistance(reach, this.view.camera.elevation, this.view.camera.fov, clientWidth / 2 / clientHeight));
   }
 
   /** The level each pane draws now: forced, or chosen by the camera's distance. */

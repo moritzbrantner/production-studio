@@ -155,12 +155,23 @@ async function json<T>(token: string, method: string, path: string, body?: unkno
   return (await call(token, method, path, body)).json();
 }
 
+/** The service leaves an empty list or configuration out of a manifest; the inbox reads them as empty. */
+export function complete(task: Task): Task {
+  return {
+    ...task,
+    revisions: task.revisions.map((revision) => ({
+      ...revision,
+      manifest: { ...revision.manifest, technical: revision.manifest.technical ?? [], review_config: revision.manifest.review_config ?? {} },
+    })),
+  };
+}
+
 const project = (id: string) => `/projects/${encodeURIComponent(id)}`;
 
 export const api = {
   projects: (token: string) => json<{ projects: Project[]; principal?: string | null }>(token, "GET", "/projects"),
   tasks: (token: string, p: string) => json<{ tasks: Summary[] }>(token, "GET", `${project(p)}/tasks`).then((r) => r.tasks),
-  task: (token: string, p: string, task: number) => json<Task>(token, "GET", `${project(p)}/tasks/${task}`),
+  task: (token: string, p: string, task: number) => json<Task>(token, "GET", `${project(p)}/tasks/${task}`).then(complete),
   audit: (token: string, p: string) => json<{ events: AuditEvent[] }>(token, "GET", `${project(p)}/audit`).then((r) => r.events),
   claim: (token: string, p: string, task: number, revision: number) =>
     call(token, "POST", `${project(p)}/tasks/${task}/claim`, { revision }),
