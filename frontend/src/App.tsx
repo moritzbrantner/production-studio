@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { api, ApiError, describe, storedToken, storeToken, type Project, type Summary, type TaskState } from "./api";
-import { usePanel } from "./panel";
+import { smallScreen, usePanel } from "./panel";
 import { KIND_FILTERS, matchesKind, type KindFilter } from "./queue";
 import { formatRoute, parseRoute, type Route } from "./route";
 import { TaskView } from "./TaskView";
@@ -47,12 +47,15 @@ export function App() {
   // The Moenarch account page, when the studio accepts Moenarch sessions.
   const [accounts, setAccounts] = useState<string | null>(null);
   const [identityOpen, setIdentityOpen] = useState(false);
+  // The service said how to sign in; an anonymous request before that would race the local sign-in.
+  const [described, setDescribed] = useState(false);
 
   useEffect(() => {
     let alive = true;
     void describe().then((service) => {
       if (!alive) { return; }
       setAccounts(service.sign_in?.moenarch ?? null);
+      setDescribed(true);
       // A local studio (`serve --local`) signs its reviewer in without asking.
       const local = service.sign_in?.local;
       if (local && !takeFragmentToken()) { storeToken(local); setProblem(null); setToken(local); }
@@ -79,7 +82,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (token === null) { return; }
+    if (token === null || (token === "" && !described)) { return; }
     let alive = true;
     api.projects(token).then(
       (answer) => { if (alive) { setProjects(answer.projects); setPrincipal(answer.principal ?? null); } },
@@ -92,12 +95,13 @@ export function App() {
       },
     );
     return () => { alive = false; };
-  }, [token, signOut]);
+  }, [token, described, signOut]);
 
   // The first project is the default; a link to a project the caller is not a member of says so.
   const project = projects?.find((candidate) => candidate.id === route.project) ?? null;
   useEffect(() => {
-    if (projects && projects.length > 0 && !route.project) {
+    // The address, not only the route read from it: a link opened a moment ago must not be replaced.
+    if (projects && projects.length > 0 && !route.project && !parseRoute(location.hash).project) {
       location.replace(formatRoute({ project: projects[0].id }));
     }
   }, [projects, route.project]);
@@ -257,6 +261,13 @@ function Workspace({ token, project, route, onUnauthorized }: {
     if (next) { location.hash = formatRoute({ project: project.id, task: next.id, revision: next.revision }); }
   }, [next, project.id]);
 
+  // The open task stays in sight in the queue, however it was opened: a link, "n" or a click.
+  const list = useRef<HTMLUListElement>(null);
+  const currentListed = shown.some((task) => task.id === route.task);
+  useEffect(() => {
+    if (!smallScreen()) { list.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" }); }
+  }, [route.task, currentListed]);
+
   // "n" opens the next task to review, unless the reviewer is typing.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -302,7 +313,7 @@ function Workspace({ token, project, route, onUnauthorized }: {
               {KIND_FILTERS.map((filter) => <option key={filter.value} value={filter.value}>{filter.label}</option>)}
             </select>
           </label>
-          <label className="wide">
+          <label>
             <span>Asset</span>
             <input type="search" placeholder="figure/ranger" value={assetFilter} onChange={(event) => setAssetFilter(event.target.value)} />
           </label>
@@ -313,7 +324,7 @@ function Workspace({ token, project, route, onUnauthorized }: {
         {problem && <p className="problem" role="alert">{problem}</p>}
         {tasks === null && !problem && <p className="small">Loading tasks…</p>}
         <p className="small queue-count" aria-live="polite">{tasks && `${shown.length} of ${tasks.length} tasks`}</p>
-        <ul id="queue-tasks" className="tasks">
+        <ul id="queue-tasks" className="tasks" ref={list}>
           {shown.map((task) => {
             const current = route.task === task.id;
             return (
@@ -323,7 +334,7 @@ function Workspace({ token, project, route, onUnauthorized }: {
                   aria-current={current ? "page" : undefined}
                   href={formatRoute({ project: project.id, task: task.id, revision: task.revision })}
                 >
-                  <span className="asset">{task.asset}</span>
+                  <span className="asset">{breakable(task.asset)}</span>
                   <span className={`state ${task.state}`}>{STATE_LABEL[task.state]}</span>
                   <span className="meta">
                     #{task.id} · r{task.revision}{task.established ? " · established" : ""} · {task.reviewer ? (task.reviewer === project.actor ? "assigned to me" : shortActor(task.reviewer)) : "unassigned"}
@@ -347,6 +358,11 @@ function Workspace({ token, project, route, onUnauthorized }: {
         )}
     </main>
   );
+}
+
+/** An asset ID that wraps after its separators rather than inside a word. */
+function breakable(asset: string): ReactNode {
+  return asset.split(/(?<=[./_-])/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>);
 }
 
 function rank(task: Summary, me: string): number {

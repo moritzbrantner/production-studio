@@ -263,13 +263,18 @@ credential.
   what was decided. The refusal takes focus.
 - **Deep links**: `#/<project>/tasks/<task>/r/<revision>` and `…/c/<comment>`, copied from the
   task header and each comment.
+- **Scrolling and layout**: on a wide screen only the queue's list and the open task scroll, never
+  the page. The queue keeps the open task in sight. The 3D stage stays in view beside its controls,
+  or above them when the task is narrower. The wheel scrolls the page over the stage too; after a
+  press on the stage it zooms until the pointer leaves, and Ctrl with the wheel (a trackpad pinch)
+  always zooms. The decision note, approve, request changes, reject and a jump to the comment box
+  stay in a bar at the bottom, where an outcome or a refusal shows without moving the page.
 - **Collapsible sections** (#1592): the task's sections and the 3D review's control groups and
   readouts open and close from their heading, and the browser remembers each choice. On a
   phone (800 px wide or less) the page scrolls as one under a slim bar whose reviewer label opens
   the full ID and account link; the queue folds away while a task is open, its filters sit behind
   a toggle and each row takes two lines; lighting, overlays, try-on, the baseline table, counts, common frame,
-  findings and history start closed; and approve, request changes, reject and jumps to the
-  decision note and the comment box stay in a bar at the bottom of the screen.
+  findings and history start closed; and the decision bar's note opens from its own button.
 
 `scripts/smoke-production-studio.py` drives all of this in Chromium against a real
 `serve --dev`, in two projects and across a restart; `--candidates` submits real candidate
@@ -347,7 +352,8 @@ revision's geometry export ([GAMEPLAY_GEOMETRY_EXPORT.md](GAMEPLAY_GEOMETRY_EXPO
 - **Two panes, one view.** The left pane is the source level (LOD0) of the revision, or the
   previous revision at the same level; the right pane is the candidate. Both are drawn through
   one camera (the game's orbit rig from the export — behind the facing, shoulder offset, resting
-  pitch, 50° — or a free orbit with Front, Side and Back), one clock and one light. Distance (with
+  pitch, 50° — or a free orbit with Front, Side and Back), one clock and one light. The view
+  opens far enough away to show the whole object. Distance (with *Fit* for that view, and
   *Near*, *Switch* and *Far* presets around the first LOD switch), field of view, the sun and its
   intensity apply to both.
 - **LOD.** Automatic picks the farthest level whose `switchDistanceM` the camera distance

@@ -586,6 +586,17 @@ export function boxOf(points: readonly (readonly number[])[]): Box {
   return { min, max };
 }
 
+/**
+ * How far a camera looking at `target` stands so that the whole box is in its picture from every side:
+ * the sphere around the target through the box's farthest corner, with a little air around it.
+ */
+export function fitDistance(box: Box, target: Vec3, fovDegrees: number, aspect: number): number {
+  const reach = [0, 1, 2].map((i) => Math.max(Math.abs(box.min[i] - target[i]), Math.abs(box.max[i] - target[i])));
+  const vertical = (fovDegrees * Math.PI) / 360;
+  const narrower = Math.min(vertical, Math.atan(Math.tan(vertical) * aspect));
+  return (Math.hypot(...reach) / Math.sin(narrower)) * 1.05;
+}
+
 export function union(boxes: Box[]): Box | null {
   return boxes.length ? boxOf(boxes.flatMap((box) => [box.min, box.max])) : null;
 }

@@ -160,6 +160,7 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
   onFailure: (kind: FallbackKind, reason: string) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [zooming, setZooming] = useState(false);
   const scene = useRef<ReviewScene | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [problem, setProblem] = useState<{ message: string; unsupported: boolean } | null>(null);
@@ -194,7 +195,7 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
     const element = canvas.current;
     let review: ReviewScene;
     try {
-      review = new ReviewScene(element, view);
+      review = new ReviewScene(element, view, setZooming);
     } catch (error) {
       // The probe passed but the renderer still could not get a context (#1620).
       onFailure(isWebGLError(error) ? "webgl" : "error", isWebGLError(error) ? WEBGL_DISABLED : (error as Error).message);
@@ -226,9 +227,11 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
       const distances = lodDistances(loaded.candidate.lods, loaded.candidate.review?.views ?? []);
       const clips = review.clipNames();
       const humanoid = loaded.subject?.kind === "humanoid";
+      // The whole object at first sight; a small one from the producer's near distance.
+      const start = humanoid ? loaded.exported!.camera.startDistanceMetres : distances.near;
       const first: View = {
         ...review.view,
-        camera: { ...review.view.camera, kind: loaded.exported ? "game" : "orbit", distance: humanoid ? loaded.exported!.camera.startDistanceMetres : distances.near },
+        camera: { ...review.view.camera, kind: loaded.exported ? "game" : "orbit", distance: Math.max(start, review.fitDistance() ?? 0) },
         timeline: humanoid
           ? { ...timeline({ mode: "game", state: "attack", duration: sequenceDuration(gameSequence(loaded.subject, "attack")), loop: true }) }
           : timeline({ mode: "clip", clip: clips[0] ?? null, duration: clips[0] ? review.clipDuration(clips[0]) : 0 }),
@@ -315,16 +318,47 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
   const setCamera = (camera: Partial<CameraView>) => apply({ ...view, camera: { ...view.camera, ...camera } });
   const setTimeline = (next: typeof t) => apply({ ...view, timeline: next });
 
+  // Absent and inapplicable layers fold away; an invalid one stays in sight, being a problem to report.
+  const unavailable = (id: string) => {
+    const status = layers.find((each) => each.id === id)?.status;
+    return status === "absent" || status === "not-applicable";
+  };
+  const layerRow = (layer: typeof LAYERS[number]) => {
+    const state = layers.find((each) => each.id === layer.id);
+    const shown = !state || state.status === "shown";
+    return (
+      <div key={layer.id} className={`layer ${state?.status ?? "shown"}`} data-layer-state={state?.status ?? "shown"} data-layer-id={layer.id}>
+        <label className="inline" title={state?.reason}>
+          <input type="checkbox" checked={shown && view.overlays[layer.id]} disabled={!shown} onChange={() => apply({ ...view, overlays: toggle(view.overlays, layer.id) })} data-layer={layer.id} />
+          <span className="swatch" data-colour={layer.colour} ref={(el) => { if (el) { el.style.background = layer.colour; } }} aria-hidden="true" />
+          {layer.label}
+          {!shown && state && <span className="layer-status"> — {LAYER_STATUS[state.status]}</span>}
+        </label>
+        {state && (!shown || layer.side !== "candidate" || layer.id === "sockets") && <span className="small layer-reason">{state.reason}</span>}
+      </div>
+    );
+  };
+
   return (
     <section className="review3d" aria-labelledby="viewer-heading">
       <h3 id="viewer-heading">3D review</h3>
-      {candidate.review?.instructions?.map((line) => <p key={line} className="instructions">{line}</p>)}
+      {candidate.review?.instructions && candidate.review.instructions.length > 0 && (
+        <div className="instructions">{candidate.review.instructions.map((line) => <p key={line}>{line}</p>)}</div>
+      )}
       {snapshot && textureNote(snapshot.textures) && <p className="problem texture-note" role="status">{textureNote(snapshot.textures)}</p>}
+      {/* The stage stays in view while its controls scroll: beside them when there is room, else above them. */}
+      <div className="review-desk">
+      <div className="stage-column">
       <div className="stage">
         <canvas ref={canvas} aria-label={`3D comparison: ${panes[0]?.label ?? "reference"} on the left, ${panes[1]?.label ?? "candidate"} on the right`} data-testid="review-canvas" />
         <span className="pane-label left">{panes[0]?.label} · LOD{panes[0]?.lod}{composed(panes[0])}</span>
         <span className="pane-label right">{panes[1]?.label} · LOD{panes[1]?.lod} {view.forcedLod === null ? "(automatic)" : "(forced)"}{composed(panes[1])}</span>
         <span className="pane-time">{t.clip ?? (t.mode === "game" ? `game: ${t.state}` : "bind pose")} · {time.toFixed(3)} s · frame {frameNumber}{tick !== null ? ` · tick ${tick}${tick === contactTick ? " (contact)" : ""}` : ""} · {snapshot?.camera.distance.toFixed(1)} m</span>
+      </div>
+      <div className="stage-actions">
+        <button type="button" className="primary" title="Fills the comment's anchor with this LOD, clip and time, camera and overlays" onClick={() => onAnchor(anchorFor(view))}>Comment on this view</button>
+        <span className="small wheel-hint">{zooming ? "The wheel zooms until the pointer leaves the view." : "Drag to orbit. Click the view to zoom with the wheel, or hold Ctrl."}</span>
+      </div>
       </div>
 
       <div className="controls">
@@ -350,6 +384,7 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
             <button type="button" role="radio" aria-checked={view.camera.kind === "orbit"} onClick={() => setCamera({ kind: "orbit" })}>Orbit</button>
           </div>
           <div className="presets">
+            <button type="button" className="quiet" title="Show the whole object" onClick={() => setCamera({ distance: scene.current?.fitDistance() ?? view.camera.distance })}>Fit</button>
             <button type="button" className="quiet" onClick={() => setCamera({ distance: distances.near })}>Near {distances.near.toFixed(1)} m</button>
             <button type="button" className="quiet" onClick={() => setCamera({ distance: distances.switch })}>Switch {distances.switch.toFixed(1)} m</button>
             <button type="button" className="quiet" onClick={() => setCamera({ distance: distances.far })}>Far {distances.far.toFixed(1)} m</button>
@@ -408,35 +443,23 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
           <label><span>Intensity {light.intensity.toFixed(2)}</span><input type="range" aria-label="Light intensity" min={0.2} max={2} step={0.05} value={light.intensity} onChange={(event) => setLight({ ...light, intensity: Number(event.target.value) })} /></label>
         </FieldPanel>
 
-        <FieldPanel id="viewer.overlays" title="Overlays" className="overlays" defaultOpen="wide" aside={`${LAYERS.filter((layer) => view.overlays[layer.id]).length} of ${LAYERS.length} on`}>
-          {LAYERS.map((layer) => {
-            const state = layers.find((each) => each.id === layer.id);
-            const shown = !state || state.status === "shown";
-            return (
-              <div key={layer.id} className={`layer ${state?.status ?? "shown"}`} data-layer-state={state?.status ?? "shown"} data-layer-id={layer.id}>
-                <label className="inline" title={state?.reason}>
-                  <input type="checkbox" checked={shown && view.overlays[layer.id]} disabled={!shown} onChange={() => apply({ ...view, overlays: toggle(view.overlays, layer.id) })} data-layer={layer.id} />
-                  <span className="swatch" data-colour={layer.colour} ref={(el) => { if (el) { el.style.background = layer.colour; } }} aria-hidden="true" />
-                  {layer.label}
-                  {!shown && state && <span className="layer-status"> — {LAYER_STATUS[state.status]}</span>}
-                </label>
-                {state && (!shown || layer.side !== "candidate" || layer.id === "sockets") && <span className="small layer-reason">{state.reason}</span>}
-              </div>
-            );
-          })}
+        <FieldPanel id="viewer.overlays" title="Overlays" className="overlays" defaultOpen="wide" aside={`${LAYERS.filter((layer) => view.overlays[layer.id] && layers.some((each) => each.id === layer.id && each.status === "shown")).length} of ${LAYERS.length} on`}>
+          {LAYERS.filter((layer) => !unavailable(layer.id)).map(layerRow)}
+          {LAYERS.some((layer) => unavailable(layer.id)) && (
+            <details>
+              <summary className="small">{LAYERS.filter((layer) => unavailable(layer.id)).length} layers this revision does not have</summary>
+              {LAYERS.filter((layer) => unavailable(layer.id)).map(layerRow)}
+            </details>
+          )}
         </FieldPanel>
+      </div>
       </div>
 
       <Wardrobe token={token} project={project} asset={candidate.logicalAssetId} source={loaded.catalogue} review={ready} referenceLabel={panes[0]?.label ?? "the reference pane"} />
 
-      <p>
-        <button type="button" className="primary" onClick={() => onAnchor(anchorFor(view))}>Comment on this view</button>{" "}
-        <span className="small">fills the comment's anchor with this LOD, clip and time, camera and overlays.</span>
-      </p>
-
       <div className="readouts">
         <Panel level={4} id="viewer.counts" title="Counts" aside="(measured from the loaded bytes)" defaultOpen="wide">
-          <table className="readout">
+          <div className="table-scroll"><table className="readout">
             <thead><tr><th scope="col">Level</th><th scope="col">Triangles</th><th scope="col">Vertices</th><th scope="col">Materials</th><th scope="col">Bones</th><th scope="col">Switch</th></tr></thead>
             <tbody>
               {measured.map((m) => {
@@ -449,17 +472,7 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
                 );
               })}
             </tbody>
-          </table>
-        </Panel>
-
-        <Panel level={4} id="viewer.validation" title="Technical validation" aside={validations.every((row) => row.ok) ? `all ${validations.length} pass` : `${validations.filter((row) => !row.ok).length} of ${validations.length} failing`}>
-          <ul className="checks-list">
-            {validations.map((row, i) => (
-              <li key={`${row.what}-${i}`} className={row.ok ? "pass" : "fail"}>
-                <span className="mark" aria-hidden="true">{row.ok ? "✓" : "✗"}</span><strong>{row.what}</strong> <span className="small">— {row.detail}</span>
-              </li>
-            ))}
-          </ul>
+          </table></div>
         </Panel>
 
         <Panel level={4} id="viewer.frame" title="Common frame" defaultOpen="wide">
@@ -477,11 +490,21 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
           </ul>
         </Panel>
 
-        <Panel level={4} id="viewer.findings" title="Findings at sampled poses" aside={`(review evidence; nothing is changed) · ${findings.filter((f) => f.status === "mismatch").length} mismatch`} defaultOpen="wide">
+        <Panel level={4} id="viewer.validation" className="wide-readout" title="Technical validation" aside={validations.every((row) => row.ok) ? `all ${validations.length} pass` : `${validations.filter((row) => !row.ok).length} of ${validations.length} failing`}>
+          <ul className="checks-list">
+            {validations.map((row, i) => (
+              <li key={`${row.what}-${i}`} className={row.ok ? "pass" : "fail"}>
+                <span className="mark" aria-hidden="true">{row.ok ? "✓" : "✗"}</span><strong>{row.what}</strong> <span className="small">— {row.detail}</span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+
+        <Panel level={4} id="viewer.findings" className="wide-readout" title="Findings at sampled poses" aside={`(review evidence; nothing is changed) · ${findings.filter((f) => f.status === "mismatch").length} mismatch`} defaultOpen="wide">
           <p className="small">
             {(["mismatch", "match", "by-design", "unsupported", "info"] as const).map((status) => `${findings.filter((f) => f.status === status).length} ${STATUS_LABEL[status]}`).join(" · ")}
           </p>
-          <table className="readout findings">
+          <div className="table-scroll"><table className="readout findings">
             <thead><tr><th scope="col">Status</th><th scope="col">Layer</th><th scope="col">Pose</th><th scope="col">Compared</th><th scope="col">Result</th></tr></thead>
             <tbody>
               {findings.map((finding, i) => (
@@ -491,7 +514,7 @@ function ReviewViewer({ token, project, revision, previous, onAnchor, request, o
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         </Panel>
       </div>
     </section>

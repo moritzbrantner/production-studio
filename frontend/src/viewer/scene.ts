@@ -13,7 +13,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { ReviewKtx2Loader, transcoderPath, type TextureReport } from "./textures";
 
 import {
-  advance, boxOf, candidateFrame, chooseLod, compareByDesign, compareClips, compareCoincide, gameSequence, ghostPairing, LAYERS,
+  fitDistance, advance, boxOf, candidateFrame, chooseLod, compareByDesign, compareClips, compareCoincide, gameSequence, ghostPairing, LAYERS,
   presentationScale, sampleAt, toReviewFrame, unplace, union,
   type Box, type CameraView, type CandidateManifest, type Finding, type GeometryExport, type LayerCounts, type LayerId, type Measured, type Overlays,
   type Proxy, type Sample, type Shape, type Subject, type TimelineState, type View,
@@ -261,6 +261,9 @@ export type SceneSnapshot = {
   textures: TextureReport;
 };
 
+/** How often a still scene is redrawn. */
+const IDLE_FRAME_MS = 250;
+
 export class ReviewScene {
   readonly renderer: THREE.WebGLRenderer;
   readonly camera = new THREE.PerspectiveCamera(50, 1, 0.05, 2000);
@@ -285,13 +288,23 @@ export class ReviewScene {
   private last = 0;
   private listeners = new Set<() => void>();
   private syncing = false;
+  /** Frames are drawn at full rate until this time, then only every `IDLE_FRAME_MS`. */
+  private awakeUntil = 0;
+  private drawnAt = 0;
+  /** The wheel zooms only while engaged (a press on the canvas); otherwise it scrolls the page. */
+  private engaged = false;
+  private readonly onEngagement: (engaged: boolean) => void;
 
-  constructor(readonly canvas: HTMLCanvasElement, view: View) {
+  constructor(readonly canvas: HTMLCanvasElement, view: View, onEngagement: (engaged: boolean) => void = () => {}) {
     this.view = view;
+    this.onEngagement = onEngagement;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.setScissorTest(true);
     this.ktx2 = new ReviewKtx2Loader().setTranscoderPath(transcoderPath()).detectSupport(this.renderer) as ReviewKtx2Loader;
+    canvas.addEventListener("wheel", this.onWheel, { capture: true, passive: true });
+    canvas.addEventListener("pointerdown", this.engage, { capture: true });
+    canvas.addEventListener("pointerleave", this.release);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = false;
     this.controls.addEventListener("change", () => {
@@ -321,10 +334,32 @@ export class ReviewScene {
     return () => { this.listeners.delete(listener); };
   }
 
-  private notify() { for (const listener of this.listeners) { listener(); } }
+  private engage = () => { this.controls.enableZoom = true; this.setEngaged(true); };
+
+  private release = () => { this.setEngaged(false); };
+
+  private setEngaged(engaged: boolean) {
+    if (engaged === this.engaged) { return; }
+    this.engaged = engaged;
+    this.onEngagement(engaged);
+  }
+
+  /** Runs before OrbitControls' own wheel listener, which leaves the event to the page unless zoom is enabled. */
+  private onWheel = (event: WheelEvent) => {
+    // A trackpad pinch arrives as a wheel with ctrlKey.
+    this.controls.enableZoom = this.engaged || event.ctrlKey || event.metaKey;
+  };
+
+  /** Something visible changed: draw at full rate for a moment. */
+  private wake() { this.awakeUntil = performance.now() + 500; }
+
+  private notify() { this.wake(); for (const listener of this.listeners) { listener(); } }
 
   dispose() {
     cancelAnimationFrame(this.frame);
+    this.canvas.removeEventListener("wheel", this.onWheel, { capture: true });
+    this.canvas.removeEventListener("pointerdown", this.engage, { capture: true });
+    this.canvas.removeEventListener("pointerleave", this.release);
     this.controls.dispose();
     this.ktx2.dispose();
     for (const pane of this.panes) {
@@ -611,6 +646,7 @@ export class ReviewScene {
   setLight(light: { azimuth: number; elevation: number; intensity: number }) {
     this.light = light;
     this.applyLight();
+    this.wake();
   }
 
   private applyLight() {
@@ -665,6 +701,14 @@ export class ReviewScene {
     this.camera.updateProjectionMatrix();
   }
 
+  /** The camera distance that shows the whole of both panes' models, or null before any is loaded. */
+  fitDistance(): number | null {
+    const box = union(this.panes.flatMap((pane) => (pane.levels[0]?.meshes ?? []).map((mesh) => worldBox(mesh, true))));
+    const { clientWidth, clientHeight } = this.canvas;
+    if (!box || !clientWidth || !clientHeight) { return null; }
+    return fitDistance(box, [0, this.centreY, 0], this.view.camera.fov, clientWidth / 2 / clientHeight);
+  }
+
   /** The level each pane draws now: forced, or chosen by the camera's distance. */
   lodFor(pane: Pane): number {
     const declared = pane.candidate?.lods.map((lod) => ({ level: lod.level, switchDistanceM: lod.switchDistanceM })) ?? [];
@@ -683,6 +727,7 @@ export class ReviewScene {
   }
 
   update() {
+    this.wake();
     this.placeCamera();
     this.syncSample();
     const { clip, time } = this.clipAndTime();
@@ -724,13 +769,23 @@ export class ReviewScene {
       this.update();
       this.notify();
     }
-    this.render();
+    // A still picture is redrawn rarely, so scrolling past two loaded models stays smooth. The slow
+    // redraw also shows what changed without a call here, such as a texture that finished decoding.
+    if (now < this.awakeUntil || this.resized() || now - this.drawnAt >= IDLE_FRAME_MS) {
+      this.drawnAt = now;
+      this.render();
+    }
+  }
+
+  private resized(): boolean {
+    const ratio = this.renderer.getPixelRatio();
+    return this.canvas.width !== Math.floor(this.canvas.clientWidth * ratio) || this.canvas.height !== Math.floor(this.canvas.clientHeight * ratio);
   }
 
   render() {
     const width = this.canvas.clientWidth;
     const height = this.canvas.clientHeight;
-    if (this.canvas.width !== Math.floor(width * this.renderer.getPixelRatio()) || this.canvas.height !== Math.floor(height * this.renderer.getPixelRatio())) {
+    if (this.resized()) {
       this.renderer.setSize(width, height, false);
     }
     const half = Math.floor(width / 2);
