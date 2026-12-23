@@ -1,12 +1,31 @@
 import { describe, expect, test } from "bun:test";
 
 import {
-  advance, anchorFor, boxOf, candidateFrame, chooseLod, compareByDesign, compareClips, compareCoincide, defaultOverlays, FRAME_SECONDS,
+  advance, anchorFor, boxOf, candidateFrame, chooseLod, compareByDesign, compareClips, compareCoincide, defaultOverlays, fitDistance, FRAME_SECONDS,
   clipLibraries, gameSequence, ghostPairing, layerStates, lodDistances, matchSubject, namedSubject, parseGeometryExport, referenceModel, requestFrom, sampleAt, scrub, step, timeline, toggle, toReviewFrame,
   unplace, validateCounts, type CandidateManifest, type GeometryExport, type Sample, type View,
 } from "./review";
 
 const close = (a: readonly number[], b: readonly number[], digits = 6) => a.forEach((value, i) => expect(value).toBeCloseTo(b[i], digits));
+
+describe("first camera distance", () => {
+  const box = { min: [-1, 0, -1] as [number, number, number], max: [1, 2, 1] as [number, number, number] };
+
+  test("the whole box is inside the picture, seen from any side", () => {
+    // The farthest corner is √3 from the centre; 90° sees a sphere of radius r from r·√2.
+    expect(fitDistance(box, [0, 1, 0], 90, 1)).toBeCloseTo(Math.sqrt(3) * Math.SQRT2 * 1.05, 6);
+  });
+
+  test("a pane narrower than high needs more distance, a wider one no less", () => {
+    const square = fitDistance(box, [0, 1, 0], 50, 1);
+    expect(fitDistance(box, [0, 1, 0], 50, 0.6)).toBeGreaterThan(square);
+    expect(fitDistance(box, [0, 1, 0], 50, 2)).toBeCloseTo(square, 6);
+  });
+
+  test("a model beside the target is still whole", () => {
+    expect(fitDistance({ min: [3, 0, -1], max: [5, 2, 1] }, [0, 1, 0], 50, 1)).toBeGreaterThan(fitDistance(box, [0, 1, 0], 50, 1));
+  });
+});
 
 describe("common frame", () => {
   test("simulation units are metres at the sample's feet, turned back by the facing", () => {

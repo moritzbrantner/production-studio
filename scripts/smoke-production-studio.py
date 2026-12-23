@@ -153,6 +153,24 @@ def sign_in(page: Page, studio: Studio, token: str, then: str = "#/") -> None:
         page.goto(f"{studio.url}/{then}")
 
 
+def assert_layout(page: Page, wide: bool) -> None:
+    """Nothing scrolls sideways, a wide page has no scrollbar of its own, and the decision is in view."""
+    page.wait_for_timeout(100)
+    m = page.evaluate("""() => {
+      const root = document.documentElement, bar = document.querySelector('.verdicts')?.getBoundingClientRect();
+      return { width: root.scrollWidth, height: root.scrollHeight, bar: bar && [bar.top, bar.bottom] };
+    }""")
+    size = page.viewport_size
+    assert m["width"] <= size["width"], f"the page scrolls sideways: {m} in {size}"
+    assert not wide or m["height"] <= size["height"], f"the page scrolls beside the task: {m} in {size}"
+    assert m["bar"] and 0 <= m["bar"][0] and m["bar"][1] <= size["height"], f"the decision is out of view: {m} in {size}"
+
+
+def comments_top(page: Page) -> float:
+    """Where the comments heading stands on screen: what a reader sees move, whatever is inserted above it."""
+    return page.locator("[data-panel='task.comments'] h3").evaluate("(heading) => heading.getBoundingClientRect().top")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, default=ROOT / "artifacts/smoke")
@@ -225,6 +243,15 @@ def main() -> int:
             expect(page).to_have_url(f"{studio.url}/#/mmorpg/tasks/1/r/1")
             step("n opens the next task, focus moves to it and the link pins revision 1")
 
+            # One scroller per pane and the decision always in view, from phone to desktop, top to end.
+            for width, height in ((1440, 900), (1280, 720), (1000, 760), (390, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                assert_layout(page, wide=width > 800)
+                page.locator("ol.history, [data-panel='task.history'] h3").last.scroll_into_view_if_needed()
+                assert_layout(page, wide=width > 800)
+            page.set_viewport_size({"width": 1440, "height": 1000})
+            step("the page never scrolls beside the task and the decision stays in view at four sizes")
+
             page.get_by_role("button", name="Claim revision 1").click()
             expect(page.get_by_role("status")).to_contain_text("in your review")
             page.get_by_label("Comment on revision 1").fill("The lid floats 2 cm above the box.")
@@ -262,11 +289,17 @@ def main() -> int:
             status, _ = studio.call("POST", "/projects/mmorpg/tasks/1/revisions", {
                 "based_on": 2, "manifest": manifest(studio, "mmorpg", "prop/crate", crate3, PASS, "prop/crate@accepted")})
             assert status == 201
+            assert page.locator(".task-scroll").evaluate("(task) => { task.scrollTop = 150; return task.scrollTop; }") == 150
+            page.wait_for_timeout(100)
+            before = comments_top(page)
             page.get_by_role("button", name="Approve revision 2").click()
             alert = page.get_by_role("alert")
             expect(alert).to_contain_text("no longer the latest")
             expect(alert.get_by_role("link", name="Review revision 3")).to_be_visible()
             expect(page.locator(".outcome")).to_be_focused()
+            expect(page.locator(".outcome")).to_be_in_viewport()
+            page.wait_for_timeout(100)
+            assert abs(comments_top(page) - before) <= 2, f"the refusal moved the comments from {before} to {comments_top(page)}"
             page.screenshot(path=args.out / "stale.png")
             step("approving a superseded revision is refused and links to the latest")
 

@@ -66,12 +66,13 @@ export function TaskView({ token, project, route, onChanged, onUnauthorized }: {
 
   // Another revision is another review: earlier outcomes do not carry over.
   useEffect(() => { setRefusal(null); setNotice(null); }, [route.revision]);
-  // An outcome is shown where the reviewer looks, and a refusal takes focus so it is read out.
+  // An outcome shows in the decision bar, always in view, so nothing scrolls. A refusal takes
+  // focus so it is read out and stays; a confirmation goes away by itself.
   useEffect(() => {
-    if (refusal || notice) {
-      outcome.current?.scrollIntoView({ block: "nearest" });
-      if (refusal) { outcome.current?.focus(); }
-    }
+    if (refusal) { outcome.current?.focus({ preventScroll: true }); return; }
+    if (!notice) { return; }
+    const timer = setTimeout(() => setNotice(null), 8000);
+    return () => clearTimeout(timer);
   }, [refusal, notice]);
   const taskId = route.task!;
 
@@ -92,7 +93,8 @@ export function TaskView({ token, project, route, onChanged, onUnauthorized }: {
     const timer = setInterval(() => void load(), 10_000);
     return () => clearInterval(timer);
   }, [load]);
-  useEffect(() => { if (task) { heading.current?.focus(); } }, [task?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A link to a comment scrolls to the comment instead.
+  useEffect(() => { if (task) { heading.current?.focus({ preventScroll: route.comment !== null }); } }, [task?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A link without a revision pins the latest one as freshly loaded, so later decisions name
   // exactly what was looked at.
@@ -125,13 +127,25 @@ export function TaskView({ token, project, route, onChanged, onUnauthorized }: {
     }
   }, [load, onChanged, onUnauthorized]);
 
+  // While another revision's viewer loads, its box keeps the height it had (studio.css), so the page does not jump.
+  const loaded = task !== null && route.revision !== null;
+  useEffect(() => {
+    const box = viewerBox.current;
+    if (!box || typeof ResizeObserver === "undefined") { return; }
+    const observer = new ResizeObserver(() => {
+      if (!box.querySelector('[aria-busy="true"]')) { box.style.setProperty("--viewer-height", `${box.offsetHeight}px`); }
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [loaded]);
+
   if (!task || !latest || route.revision === null) {
-    return <section className="task" aria-busy="true">{refusal ? <p className="problem" role="alert">{refusal.message}</p> : <p>Loading task…</p>}</section>;
+    return <section className="task" aria-busy="true"><div className="task-scroll">{refusal ? <p className="problem" role="alert">{refusal.message}</p> : <p>Loading task…</p>}</div></section>;
   }
 
   const viewed = task.revisions.find((revision) => revision.number === (route.revision ?? latest.number));
   if (!viewed) {
-    return <section className="task"><p className="problem" role="alert">Task #{task.id} has no revision {route.revision}.</p></section>;
+    return <section className="task"><div className="task-scroll"><p className="problem" role="alert">Task #{task.id} has no revision {route.revision}.</p></div></section>;
   }
   const isLatest = viewed.number === latest.number;
   const previous = viewed.based_on ? task.revisions.find((revision) => revision.number === viewed.based_on) ?? null : null;
@@ -139,32 +153,38 @@ export function TaskView({ token, project, route, onChanged, onUnauthorized }: {
   const failing = viewed.manifest.technical.filter((check) => check.status === "fail");
   const reviewer = project.role === "reviewer";
   const open = isLatest && (task.state === "pending" || task.state === "in_review");
-  const mine = task.state === "in_review" && task.reviewer === project.actor;
   const otherHasIt = task.state === "in_review" && task.reviewer !== null && task.reviewer !== project.actor;
   const integrated = task.integrations.length > 0 ? task.integrations[task.integrations.length - 1] : null;
   const githubLink = task.github_ref ? githubUrl(task.github_ref) : null;
 
   return (
     <article className="task" aria-labelledby="task-heading">
+      <div className="task-scroll">
       <header className="task-head">
         <h2 id="task-heading" ref={heading} tabIndex={-1}>{task.asset}</h2>
         <span className={`state ${isLatest ? task.state : "superseded"}`}>{isLatest ? STATE_LABEL[task.state] : "Superseded"}</span>
         <span className="small">Task #{task.id} · reviewing revision {viewed.number} of {task.revisions.length}{task.reviewer ? ` · ${task.reviewer === project.actor ? "assigned to me" : `assigned to ${shortActor(task.reviewer)}`}` : " · unassigned"}</span>
-        <CopyLink label="Copy link to this revision" route={{ project: project.id, task: task.id, revision: viewed.number }} />
+        {open && reviewer && task.state === "pending" && (
+          <button type="button" className="quiet" disabled={busy} title="So others see you are reviewing it (optional)" aria-label={`Claim revision ${viewed.number}`}
+            onClick={() => act(`Revision ${viewed.number} is in your review.`, () => api.claim(token, project.id, task.id, viewed.number))}>Claim</button>
+        )}
         {githubLink && <a className="small" href={githubLink} target="_blank" rel="noreferrer" title="Decisions and reviewer comments are posted there">{task.github_ref}</a>}
       </header>
 
-      <nav className="revisions" aria-label="Revisions">
-        {task.revisions.map((revision) => (
-          <a
-            key={revision.number}
-            href={formatRoute({ project: project.id, task: task.id, revision: revision.number })}
-            aria-current={revision.number === viewed.number ? "page" : undefined}
-          >
-            r{revision.number}{revision.number === latest.number ? " (latest)" : ""}
-          </a>
-        ))}
-      </nav>
+      <div className="revision-row">
+        <nav className="revisions" aria-label="Revisions">
+          {task.revisions.map((revision) => (
+            <a
+              key={revision.number}
+              href={formatRoute({ project: project.id, task: task.id, revision: revision.number })}
+              aria-current={revision.number === viewed.number ? "page" : undefined}
+            >
+              r{revision.number}{revision.number === latest.number ? " (latest)" : ""}
+            </a>
+          ))}
+        </nav>
+          <CopyLink label="Copy link to this revision" route={{ project: project.id, task: task.id, revision: viewed.number }} />
+      </div>
 
       {!isLatest && (
         <p className="banner stale" role="status">
@@ -172,27 +192,19 @@ export function TaskView({ token, project, route, onChanged, onUnauthorized }: {
           <a href={formatRoute({ project: project.id, task: task.id, revision: latest.number })}>Review revision {latest.number}</a>
         </p>
       )}
-      <div ref={outcome} tabIndex={-1} className="outcome">
-        {refusal && <RefusalBanner refusal={refusal} latest={latest.number} viewed={viewed.number} hrefLatest={formatRoute({ project: project.id, task: task.id, revision: latest.number })} />}
-        {notice && !refusal && <p className="banner ok" role="status">{notice}</p>}
-      </div>
+      {/* What was decided, in sight from the top; the bar at the bottom is for deciding. */}
+      {decision && (
+        <p className={`verdict ${decision.verdict}`}>
+          <strong>{VERDICT_LABEL[decision.verdict]}</strong> by <code>{shortActor(decision.reviewer)}</code> on {when(decision.at)}
+          {decision.note && <>: “{decision.note}”</>}
+        </p>
+      )}
+      {integrated && isLatest && <p className="small">Integrated revision {integrated.revision} at <code>{integrated.reference}</code>.</p>}
+      {!isLatest && !decision && <p className="small">No decision was made on this revision before it was superseded.</p>}
 
-      <Panel id="task.compare" title="Baseline and current" aside={previous ? `against revision ${previous.number}` : "first revision"} defaultOpen="wide">
-        <dl className="facts">
-          {viewed.manifest.established
-            ? <div><dt>Established</dt><dd>the content the game ships as <code>{viewed.manifest.baseline}</code>, reviewed as it is: approving keeps it, requesting changes asks its producer for a new version</dd></div>
-            : <div><dt>Accepted baseline</dt><dd>{viewed.manifest.baseline ? <code>{viewed.manifest.baseline}</code> : "none (new asset)"}</dd></div>}
-          <div><dt>Compared with</dt><dd>{previous ? `revision ${previous.number}` : "nothing earlier: first revision"}</dd></div>
-          <div><dt>Game revision</dt><dd><code>{viewed.manifest.game_revision}</code>{previous && previous.manifest.game_revision !== viewed.manifest.game_revision && <> (was <code>{previous.manifest.game_revision}</code>)</>}</dd></div>
-          <div><dt>Review identity</dt><dd><code title={viewed.identity}>{short(viewed.identity)}</code></dd></div>
-          <div><dt>Submitted</dt><dd>{when(viewed.submitted_at)} by <code>{viewed.submitted_by}</code></dd></div>
-        </dl>
-        <div className="table-scroll"><Comparison token={token} project={project.id} current={viewed} previous={previous} /></div>
-      </Panel>
-
-      <div ref={viewerBox}>
+      <div ref={viewerBox} className="viewer-box">
         <ViewerBoundary key={viewed.identity} token={token} project={project.id} revision={viewed}>
-          <Suspense fallback={<section className="review3d"><h3 id="viewer-heading">3D review</h3><p>Loading the viewer…</p></section>}>
+          <Suspense fallback={<section className="review3d" aria-busy="true"><h3 id="viewer-heading">3D review</h3><p>Loading the viewer…</p></section>}>
             {viewed.manifest.review_config.terrain ? <TerrainReview token={token} project={project.id} revision={viewed} task={task}
               onAnchor={(anchor) => { setDraft({ anchor, nonce: Date.now() }); jumpTo("comment-body"); }} request={terrainRequest} /> : <Viewer
               token={token}
@@ -217,9 +229,7 @@ export function TaskView({ token, project, route, onChanged, onUnauthorized }: {
           ? <p className="small">The producer reported no technical checks.</p>
           : (
             <>
-              <p className={failing.length ? "problem" : "small"}>
-                {failing.length ? `${failing.length} of ${viewed.manifest.technical.length} failing: this revision cannot be approved.` : `All ${viewed.manifest.technical.length} pass.`}
-              </p>
+              {failing.length > 0 && <p className="problem">{failing.length} of {viewed.manifest.technical.length} failing: this revision cannot be approved.</p>}
               <ul className="checks-list">
                 {viewed.manifest.technical.map((check) => (
                   <li key={check.name} className={check.status}>
@@ -232,32 +242,6 @@ export function TaskView({ token, project, route, onChanged, onUnauthorized }: {
             </>
           )}
       </Panel>
-
-      <section aria-labelledby="decision-heading">
-        <h3 id="decision-heading">Human decision</h3>
-        {decision && (
-          <p className={`verdict ${decision.verdict}`}>
-            <strong>{VERDICT_LABEL[decision.verdict]}</strong> by <code>{shortActor(decision.reviewer)}</code> on {when(decision.at)}
-            {decision.note && <>: “{decision.note}”</>}
-          </p>
-        )}
-        {integrated && isLatest && <p className="small">Integrated revision {integrated.revision} at <code>{integrated.reference}</code>.</p>}
-        {isLatest && !open && !decision && <p className="small">{STATE_LABEL[task.state]}.</p>}
-        {!isLatest && !decision && <p className="small">No decision was made on this revision before it was superseded.</p>}
-        {open && !reviewer && <p className="small">Awaiting a reviewer. Producers cannot decide.</p>}
-        {open && reviewer && (
-          <DecisionForm
-            busy={busy}
-            claimable={task.state === "pending"}
-            mine={mine}
-            otherHasIt={otherHasIt ? shortActor(task.reviewer!) : null}
-            failing={failing.length}
-            revision={viewed.number}
-            onClaim={() => act(`Revision ${viewed.number} is in your review.`, () => api.claim(token, project.id, task.id, viewed.number))}
-            onDecide={(verdict, note) => act(`${VERDICT_LABEL[verdict]}: revision ${viewed.number}.`, () => api.decide(token, project.id, task.id, viewed.number, verdict, note))}
-          />
-        )}
-      </section>
 
       <Comments
         token={token}
@@ -275,6 +259,19 @@ export function TaskView({ token, project, route, onChanged, onUnauthorized }: {
         onComment={(body, anchor) => act("Comment added.", () => api.comment(token, project.id, task.id, viewed.number, body, anchor))}
       />
 
+      <Panel id="task.compare" title="Baseline and current" aside={previous ? `against revision ${previous.number}` : "first revision"} defaultOpen="wide">
+        <dl className="facts">
+          {viewed.manifest.established
+            ? <div><dt>Established</dt><dd>the content the game ships as <code>{viewed.manifest.baseline}</code>, reviewed as it is: approving keeps it, requesting changes asks its producer for a new version</dd></div>
+            : <div><dt>Accepted baseline</dt><dd>{viewed.manifest.baseline ? <code>{viewed.manifest.baseline}</code> : "none (new asset)"}</dd></div>}
+          <div><dt>Compared with</dt><dd>{previous ? `revision ${previous.number}` : "nothing earlier: first revision"}</dd></div>
+          <div><dt>Game revision</dt><dd><code>{viewed.manifest.game_revision}</code>{previous && previous.manifest.game_revision !== viewed.manifest.game_revision && <> (was <code>{previous.manifest.game_revision}</code>)</>}</dd></div>
+          <div><dt>Review identity</dt><dd><code title={viewed.identity}>{short(viewed.identity)}</code></dd></div>
+          <div><dt>Submitted</dt><dd>{when(viewed.submitted_at)} by <code>{viewed.submitted_by}</code></dd></div>
+        </dl>
+        <div className="table-scroll"><Comparison token={token} project={project.id} current={viewed} previous={previous} /></div>
+      </Panel>
+
       <Panel id="task.history" title="History" aside={`${events.length} event${events.length === 1 ? "" : "s"}`} defaultOpen="wide">
         <ol className="history">
           {events.map((event) => (
@@ -288,6 +285,27 @@ export function TaskView({ token, project, route, onChanged, onUnauthorized }: {
           ))}
         </ol>
       </Panel>
+
+      </div>
+
+      {/* Always at the bottom of the view, and outside what scrolls: focusing a button here moves nothing. */}
+      <section className="decision" aria-labelledby="decision-heading">
+        <h3 id="decision-heading" className="sr-only">Human decision</h3>
+        <div ref={outcome} tabIndex={-1} className="outcome">
+          {refusal && <RefusalBanner refusal={refusal} latest={latest.number} viewed={viewed.number} hrefLatest={formatRoute({ project: project.id, task: task.id, revision: latest.number })} />}
+          {notice && !refusal && <p className="banner ok" role="status">{notice}</p>}
+        </div>
+        {open && !reviewer && <p className="small">Awaiting a reviewer. Producers cannot decide.</p>}
+        {open && reviewer && (
+          <DecisionForm
+            busy={busy}
+            otherHasIt={otherHasIt ? shortActor(task.reviewer!) : null}
+            failing={failing.length}
+            revision={viewed.number}
+            onDecide={(verdict, note) => act(`${VERDICT_LABEL[verdict]}: revision ${viewed.number}.`, () => api.decide(token, project.id, task.id, viewed.number, verdict, note))}
+          />
+        )}
+      </section>
     </article>
   );
 }
@@ -306,45 +324,40 @@ function RefusalBanner({ refusal, latest, viewed, hrefLatest }: { refusal: Refus
   );
 }
 
-function DecisionForm({ busy, claimable, mine, otherHasIt, failing, revision, onClaim, onDecide }: {
+function DecisionForm({ busy, otherHasIt, failing, revision, onDecide }: {
   busy: boolean;
-  claimable: boolean;
-  mine: boolean;
   otherHasIt: string | null;
   failing: number;
   revision: number;
-  onClaim: () => void;
   onDecide: (verdict: Verdict, note: string) => void;
 }) {
   const [note, setNote] = useState("");
+  // Phone only (studio.css): the note folds away until asked for; a written one stays in sight.
+  const [noteOpen, setNoteOpen] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { if (noteOpen) { field.current?.focus({ preventScroll: true }); } }, [noteOpen]);
   return (
     <form className="decide" onSubmit={(event) => event.preventDefault()}>
       {otherHasIt && <p className="small">{otherHasIt} has claimed this revision; your decision would be refused.</p>}
-      {claimable && (
-        <p>
-          <button type="button" className="primary" disabled={busy} onClick={onClaim}>Claim revision {revision}</button>{" "}
-          <span className="small">so others see you are reviewing it (optional).</span>
-        </p>
-      )}
-      {mine && <p className="small">You are reviewing this revision.</p>}
-      <label>
-        <span>Decision note</span>
-        <textarea id="decision-note" rows={2} value={note} onChange={(event) => setNote(event.target.value)} placeholder="What the producer should know" />
-      </label>
-      {/* On a phone this row is a bar fixed to the bottom of the screen, reachable from anywhere in the task. */}
-      <div className="verdicts" role="group" aria-label={`Decide revision ${revision}`}>
-        <button type="button" className="primary approve" disabled={busy || failing > 0} onClick={() => onDecide("approve", note)}
-          aria-label={`Approve revision ${revision}`} aria-describedby={failing > 0 ? "approve-blocked" : undefined}>
-          Approve<span className="wide-only"> revision {revision}</span>
-        </button>
-        <button type="button" className="primary changes" disabled={busy} onClick={() => onDecide("request_changes", note)} aria-label="Request changes">
-          <span className="wide-only">Request changes</span><span className="small-only">Changes</span>
-        </button>
-        <button type="button" className="primary reject" disabled={busy} onClick={() => onDecide("reject", note)}>Reject</button>
-        <button type="button" className="small-only jump" onClick={() => jumpTo("decision-note")}>Note</button>
-        <button type="button" className="small-only jump" onClick={() => jumpTo("comment-body")}>Comment</button>
-      </div>
       {failing > 0 && <p id="approve-blocked" className="small">Approval is blocked while a technical check fails.</p>}
+      <div className="decide-row">
+        <label className={`note${noteOpen || note ? " open" : ""}`}>
+          <span className="sr-only">Decision note</span>
+          <textarea ref={field} rows={1} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Decision note: what the producer should know" />
+        </label>
+        <div className="verdicts" role="group" aria-label={`Decide revision ${revision}`}>
+          <button type="button" className="primary approve" disabled={busy || failing > 0} onClick={() => onDecide("approve", note)}
+            aria-label={`Approve revision ${revision}`} aria-describedby={failing > 0 ? "approve-blocked" : undefined}>
+            Approve
+          </button>
+          <button type="button" className="primary changes" disabled={busy} onClick={() => onDecide("request_changes", note)} aria-label="Request changes">
+            <span className="wide-only">Request changes</span><span className="small-only">Changes</span>
+          </button>
+          <button type="button" className="primary reject" disabled={busy} onClick={() => onDecide("reject", note)}>Reject</button>
+          <button type="button" className="small-only jump" aria-expanded={noteOpen || note !== ""} onClick={() => setNoteOpen((now) => !now)}>Note</button>
+          <button type="button" className="jump" onClick={() => jumpTo("comment-body")}>Comment</button>
+        </div>
+      </div>
     </form>
   );
 }
@@ -461,9 +474,11 @@ function Comments({ project, task, viewed, highlighted, busy, onComment, draft, 
   const comments = task.comments.filter((comment) => all || comment.revision === viewed.number);
   const cameras = Array.isArray(viewed.manifest.review_config.cameras) ? (viewed.manifest.review_config.cameras as unknown[]).map(String) : [];
 
+  // Once per link: a comment added later must not pull the page back here.
+  const linked = highlighted !== null && comments.some((comment) => comment.id === highlighted);
   useEffect(() => {
-    if (highlighted !== null) { document.getElementById(`comment-${highlighted}`)?.scrollIntoView({ block: "center" }); }
-  }, [highlighted, task.comments.length]);
+    if (linked) { document.getElementById(`comment-${highlighted}`)?.scrollIntoView({ block: "center" }); }
+  }, [highlighted, linked]);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();

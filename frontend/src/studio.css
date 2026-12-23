@@ -50,7 +50,9 @@ a { color: var(--lapis); }
 .signin-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin: 0.8rem 0; }
 .signin details { margin-top: 0.8rem; }
 
-.studio { display: flex; flex-direction: column; height: 100%; }
+/* On a wide screen exactly two things scroll: the queue's list and the open task, never the page. Both are
+   positioned, so what is absolutely placed inside them (.sr-only) scrolls with them and cannot stretch the page. */
+.studio { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1.25rem; padding: 0.5rem 1rem; background: var(--moss); color: var(--vellum); border-bottom: 4px solid var(--survey); }
 .bar h1 { font-size: 1.2rem; }
 .bar .project { display: flex; align-items: center; gap: 0.5rem; margin: 0; }
@@ -62,12 +64,15 @@ a { color: var(--lapis); }
 .banner.stale { background: #fff3c4; border-left: 5px solid var(--survey); }
 .banner.ok { background: #dcefdc; border-left: 5px solid var(--fern); }
 
-.workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 21rem minmax(0, 1fr); }
-.queue { overflow-y: auto; padding: 0.75rem; border-right: 1px solid var(--lichen); background: var(--vellum); }
+.workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(16rem, 24vw, 21rem) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.queue { display: flex; flex-direction: column; min-height: 0; padding: 0.5rem 0 0 0.75rem; border-right: 1px solid var(--lichen); background: var(--vellum); }
 .filters { display: grid; grid-template-columns: 1fr 1fr; gap: 0 0.5rem; }
-.filters .wide { grid-column: 1 / -1; }
-.queue .next { width: 100%; margin: 0.4rem 0; }
-.tasks { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+.filters label { margin: 0.15rem 0; min-width: 0; }
+.filters input, .filters select { font-size: 0.88rem; padding: 0.25rem 0.3rem; text-overflow: ellipsis; }
+.queue > :not(.tasks) { flex: none; margin-right: 0.75rem; }
+.queue .next { margin-block: 0.4rem 0; }
+.queue-count { margin-block: 0.3rem; }
+.tasks { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scroll-padding: 0.5rem; list-style: none; margin: 0; padding: 0 0.4rem 0.75rem 0; display: grid; align-content: start; gap: 0.35rem; }
 .tasks a { display: grid; grid-template-columns: 1fr auto; gap: 0.1rem 0.5rem; padding: 0.5rem 0.6rem; border: 1px solid var(--lichen); border-left: 5px solid var(--lichen); border-radius: 3px; background: var(--paper); color: inherit; text-decoration: none; }
 .tasks a:hover { border-color: var(--stone); }
 .tasks a.current { border-left-color: var(--lapis); background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.12); }
@@ -84,14 +89,16 @@ a { color: var(--lapis); }
 .state.superseded { background: var(--lichen); color: var(--stone); }
 
 .empty { padding: 2rem; }
-.task { overflow-y: auto; padding: 0.75rem 1.5rem 3rem; background: var(--paper); }
-.task > section, .task > .viewer-slot { margin-top: 1.1rem; }
+.task { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--paper); }
+.task-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 0.75rem 1.5rem 1.5rem; }
+.task-scroll > section, .task-scroll > .viewer-box { margin-top: 1.1rem; }
 .task h3 { font-size: 1.05rem; margin-bottom: 0.35rem; padding-bottom: 0.2rem; border-bottom: 1px solid var(--lichen); }
 .task-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.8rem; }
 .task-head h2 { font-size: 1.6rem; }
 .task-head h2:focus { outline: none; }
-.task-head .copy { margin-left: auto; font-size: 0.9rem; }
-.revisions { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0.5rem 0; }
+.revision-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 1rem; margin: 0.4rem 0; }
+.revision-row .copy { margin-left: auto; font-size: 0.9rem; }
+.revisions { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 .revisions a { padding: 0.1rem 0.6rem; border: 1px solid var(--lichen); border-radius: 3px; text-decoration: none; font-weight: 500; }
 .revisions a[aria-current="page"] { background: var(--lapis); border-color: var(--lapis); color: #fff; }
 .task .banner { margin: 0.5rem 0; border-radius: 3px; }
@@ -103,25 +110,38 @@ a { color: var(--lapis); }
 .compare, .readout { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 .compare th, .readout th { text-align: left; font-weight: 500; color: var(--stone); border-bottom: 2px solid var(--lichen); padding: 0.2rem 0.4rem; }
 .compare td, .readout td { padding: 0.25rem 0.4rem; border-bottom: 1px solid var(--lichen); vertical-align: top; }
+.compare code { white-space: nowrap; }
 .compare tr.changed td:nth-child(5), .compare tr.added td:nth-child(5) { color: var(--amber); font-weight: 500; }
 .compare tr.removed td { color: var(--stone); text-decoration: line-through; }
 
-.viewer-slot { border: 2px dashed var(--stone); border-radius: 4px; padding: 0.6rem 0.9rem; background: var(--vellum); }
-.viewer-slot h3 { border: 0; }
-.viewer-slot pre { font-size: 0.8rem; margin: 0.3rem 0 0; }
+.viewer-box { container-type: inline-size; }
+.viewer-box:has([aria-busy="true"]) { min-height: var(--viewer-height, 80vh); }
+.viewer-box pre { overflow-x: auto; font-size: 0.8rem; margin: 0.3rem 0 0; }
 
-.checks-list { list-style: none; margin: 0; padding: 0; }
+.checks-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); gap: 0 1.2rem; }
 .checks-list li { padding: 0.15rem 0; }
 .checks-list .mark { display: inline-block; width: 1.3rem; font-weight: 800; }
 .checks-list .pass .mark { color: var(--fern); }
 .checks-list .fail { color: var(--blood); }
 
-.verdict { padding: 0.4rem 0.6rem; border-radius: 3px; background: var(--vellum); }
+.verdict { margin: 0.4rem 0; padding: 0.4rem 0.6rem; border-radius: 3px; background: var(--vellum); }
 .verdict.approve { background: #dcefdc; }
 .verdict.request_changes { background: #f6e3bf; }
 .verdict.reject { background: #f7dfe0; }
-.decide { max-width: 44rem; }
-.verdicts { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.4rem; }
+
+/* The decision stays below the scrolling task, covering nothing. */
+.task > .decision { flex: none; z-index: 4; padding: 0.5rem 1.5rem; background: var(--paper); border-top: 3px solid var(--survey); box-shadow: 0 -2px 8px rgb(0 0 0 / 0.12); }
+.task > .decision:not(:has(p, form, [role="alert"])) { display: none; }
+.decision p { margin: 0 0 0.35rem; }
+.decision > p:last-child, .decision .outcome > :last-child { margin-bottom: 0; }
+.decision .outcome:not(:empty) + * { margin-top: 0.4rem; }
+.decide-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: flex-end; }
+.decide .note { flex: 1 1 18rem; margin: 0; }
+.decide textarea { display: block; field-sizing: content; min-height: 2.4rem; max-height: 8rem; resize: none; }
+.verdicts { display: flex; gap: 0.5rem; }
+.verdicts .primary, .verdicts .jump { min-height: 2.4rem; white-space: nowrap; }
+.verdicts .jump { font: inherit; font-size: 0.95rem; font-weight: 500; padding: 0.3rem 0.6rem; background: none; border: 1px solid var(--stone); border-radius: 3px; color: var(--lapis); cursor: pointer; }
+.verdicts .small-only { display: none; }
 
 .comments { list-style: none; margin: 0.4rem 0; padding: 0; display: grid; gap: 0.5rem; }
 .comments li { padding: 0.4rem 0.6rem; border-left: 4px solid var(--lichen); background: var(--vellum); }
@@ -136,23 +156,32 @@ a { color: var(--lapis); }
 .history { margin: 0; padding-left: 1.2rem; font-size: 0.9rem; }
 .history time { color: var(--stone); }
 
-@media (max-width: 800px) {
-  .workspace { grid-template-columns: 1fr; }
-  .queue { border-right: 0; border-bottom: 1px solid var(--lichen); max-height: 45vh; }
-  .comment-form fieldset { grid-template-columns: 1fr 1fr; }
-}
-
 .bar select { color: var(--moss); }
-.outcome { position: sticky; top: 0; z-index: 1; }
 .outcome:focus { outline: none; }
 .outcome:focus-visible > * { outline: 3px solid var(--lapis); }
 
 /* 3D review (#1435) */
-.review3d { margin-top: 1.1rem; }
 .review3d h4 { font-size: 0.95rem; margin: 0.6rem 0 0.25rem; }
-.review3d .instructions { margin: 0.2rem 0; padding: 0.3rem 0.6rem; border-left: 4px solid var(--survey); background: var(--vellum); }
-.stage { position: relative; margin: 0.5rem 0; }
-.stage canvas { display: block; width: 100%; height: clamp(320px, 52vh, 620px); border-radius: 4px; background: #1c2621; touch-action: none; cursor: grab; }
+.review3d .instructions { margin: 0.2rem 0; padding: 0.3rem 0.6rem; border-left: 4px solid var(--survey); background: var(--vellum); font-size: 0.95rem; }
+.review3d .instructions p { margin: 0.1rem 0; }
+.review-desk { margin: 0.5rem 0; }
+/* The task's own top padding counts as visible area, so the stage goes that much higher. */
+.stage-column { position: sticky; top: -0.75rem; z-index: 2; padding: 0.4rem 0; background: var(--paper); }
+.stage-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.8rem; margin-top: 0.4rem; }
+.stage-actions .primary { padding: 0.2rem 0.7rem; }
+@container (min-width: 50rem) {
+  .review-desk { display: grid; grid-template-columns: minmax(0, 1fr) 18rem; gap: 0 1rem; align-items: start; }
+  .review-desk .stage canvas { height: clamp(300px, 62vh, 760px); }
+  .review-desk .controls { grid-template-columns: 1fr; padding-top: 0.4rem; }
+}
+/* Too low a window to keep the stage and anything else in view. */
+@media (max-height: 560px) {
+  .stage-column { position: static; }
+  .queue { overflow-y: auto; }
+  .queue .tasks { flex: none; overflow: visible; }
+}
+.stage { position: relative; }
+.stage canvas { display: block; width: 100%; height: clamp(240px, 45vh, 620px); border-radius: 4px; background: #1c2621; touch-action: none; cursor: grab; }
 .stage canvas:active { cursor: grabbing; }
 .stage::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; border-left: 2px solid var(--survey); pointer-events: none; }
 .pane-label, .pane-time { position: absolute; padding: 0.1rem 0.5rem; border-radius: 3px; background: rgb(0 0 0 / 0.55); color: #fff; font-size: 0.85rem; font-weight: 500; pointer-events: none; }
@@ -190,8 +219,9 @@ a { color: var(--lapis); }
 .wardrobe .socket .small { display: block; line-height: 1.2; }
 @media (max-width: 760px) { .wardrobe .controls { grid-template-columns: 1fr; } }
 .swatch { display: inline-block; width: 0.9rem; height: 0.9rem; border-radius: 2px; border: 1px solid rgb(0 0 0 / 0.35); }
-.readouts { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 0 1.2rem; }
-.readouts > section:last-child { grid-column: 1 / -1; }
+.readouts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); gap: 0 1.2rem; }
+.readouts > * { min-width: 0; }
+.readouts > .wide-readout { grid-column: 1 / -1; }
 .readout tr.current-lod td { background: #e2e8f4; font-weight: 500; }
 .frame-steps { margin: 0; padding-left: 1.1rem; font-size: 0.9rem; }
 .status { display: inline-block; padding: 0 0.45rem; border-radius: 99px; font-size: 0.78rem; font-weight: 800; white-space: nowrap; background: var(--lichen); }
@@ -223,7 +253,8 @@ a { color: var(--lapis); }
 .panel-aside { font-weight: 400; }
 .panel[data-open="false"] > .panel-head { margin-bottom: 0; }
 .controls fieldset.panel[data-open="false"] { padding-bottom: 0.3rem; }
-.table-scroll { overflow-x: auto; }
+/* Positioned so a hidden header inside scrolls with the table instead of widening the page. */
+.table-scroll { position: relative; overflow-x: auto; }
 .who-details { display: flex; gap: 0.8rem; align-items: center; }
 .who-toggle, .queue-head, .small-only { display: none; }
 
@@ -232,6 +263,10 @@ a { color: var(--lapis); }
 @media (max-width: 800px) {
   .small-only { display: inline; }
   .wide-only { display: none; }
+  .verdicts .small-only { display: inline; }
+  .comment-form fieldset { grid-template-columns: 1fr 1fr; }
+  /* A focused field clears the decision bar. Not scroll-padding: focusing the bar itself would scroll the page. */
+  .task-scroll :is(input, select, textarea, button, a) { scroll-margin-bottom: 5rem; }
 
   .studio { height: auto; min-height: 100%; }
   .bar { position: relative; flex-wrap: nowrap; gap: 0.5rem; padding: 0.3rem 0.6rem; border-bottom-width: 3px; }
@@ -247,37 +282,45 @@ a { color: var(--lapis); }
   .who-details a { color: var(--survey); }
 
   .workspace { display: block; }
-  .queue { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; max-height: none; overflow: visible; padding: 0.4rem 0.6rem; border-right: 0; border-bottom: 1px solid var(--lichen); }
+  .queue { flex-flow: row wrap; align-items: center; gap: 0.4rem; max-height: none; overflow: visible; padding: 0.4rem 0.6rem; border-right: 0; border-bottom: 1px solid var(--lichen); }
   .queue > * { flex: 1 1 100%; }
-  .queue-head { display: flex; flex: 1 1 auto; gap: 0.4rem; }
+  .queue > :not(.tasks) { flex: 1 1 100%; margin-right: 0; }
+  .queue > .queue-head { display: flex; flex: 1 1 auto; gap: 0.4rem; }
   .queue-toggle, .filters-toggle { font: inherit; font-weight: 800; font-size: 0.95rem; padding: 0.25rem 0.5rem; border: 1px solid var(--stone); border-radius: 3px; background: var(--paper); color: var(--moss); cursor: pointer; white-space: nowrap; }
   .queue-toggle::before, .filters-toggle::before { content: "▾ "; color: var(--stone); }
   .queue-toggle[aria-expanded="false"]::before, .filters-toggle[aria-expanded="false"]::before { content: "▸ "; }
-  .queue .next { flex: 0 0 auto; width: auto; margin: 0; padding: 0.25rem 0.7rem; }
+  .queue > button.next { flex: 0 0 auto; width: auto; margin: 0; padding: 0.25rem 0.7rem; }
   .filters:not(.open) { display: none; }
   .queue-count { display: none; }
   .queue:not(.open) .tasks { display: none; }
-  .tasks { gap: 0.25rem; }
+  .queue .tasks { overflow: visible; padding: 0; gap: 0.25rem; }
   .tasks a { grid-template-columns: minmax(0, 1fr) auto; gap: 0 0.5rem; padding: 0.3rem 0.5rem; border-left-width: 4px; }
   .tasks .asset { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tasks .asset wbr { display: none; }
+  .tasks .state { justify-self: end; }
   .tasks .meta { grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tasks .checks { grid-column: 2; text-align: right; white-space: nowrap; }
 
-  .task { overflow: visible; padding: 0.5rem 0.75rem 4.5rem; }
-  .task > section, .task > .viewer-slot { margin-top: 0.8rem; }
+  .task { display: block; }
+  .task-scroll { overflow: visible; padding: 0.5rem 0.75rem 1rem; }
+  .task-scroll > section, .task-scroll > .viewer-box { margin-top: 0.8rem; }
   .task-head h2 { font-size: 1.25rem; }
-  .task-head .copy { margin-left: 0; }
-  .revisions { margin: 0.3rem 0; }
-  .stage canvas { height: clamp(240px, 42vh, 420px); }
+  .revision-row { margin: 0.3rem 0; }
+  .stage canvas { height: clamp(200px, 36vh, 380px); }
   .review3d .instructions { font-size: 0.9rem; }
   .controls { grid-template-columns: 1fr; gap: 0.3rem; }
   .readouts { grid-template-columns: 1fr; }
   .readouts .panel { overflow-x: auto; }
 
-  /* The decision row, fixed above the screen's bottom edge while the task is open for a decision. */
-  .verdicts { position: fixed; z-index: 4; left: 0; right: 0; bottom: 0; margin: 0; flex-wrap: nowrap; gap: 0.35rem; padding: 0.45rem 0.6rem calc(0.45rem + env(safe-area-inset-bottom)); background: var(--paper); border-top: 3px solid var(--survey); box-shadow: 0 -2px 8px rgb(0 0 0 / 0.15); }
+  /* The decision bar: one row of buttons, the note above it when asked for. */
+  .task > .decision { position: sticky; bottom: 0; padding: 0.45rem 0.6rem calc(0.45rem + env(safe-area-inset-bottom)); }
+  .decide .note:not(.open) { display: none; }
+  .decide .note { flex-basis: 100%; }
+  .verdicts { flex: 1; gap: 0.35rem; }
   .verdicts .primary { flex: 1 1 auto; padding: 0.45rem 0.4rem; font-size: 0.95rem; }
-  .verdicts .jump { flex: 0 0 auto; font: inherit; font-size: 0.9rem; font-weight: 500; padding: 0.45rem 0.4rem; background: none; border: 1px solid var(--stone); border-radius: 3px; color: var(--lapis); cursor: pointer; }
+  .verdicts .jump { flex: 0 0 auto; font-size: 0.9rem; padding: 0.45rem 0.4rem; }
+  .wheel-hint { display: none; }
+  .stage-column { top: 0; }
 }
 
 /* The 3D review's fallback when WebGL is unavailable (#1620). */
