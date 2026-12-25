@@ -11,30 +11,30 @@ repository = "https://github.com/moritzbrantner/production-studio"
 # Game-neutral (ADR 0020): it links no game crate. Games and asset tools reach it only over its HTTP API.
 
 [dependencies]
-axum = "=0.8.8"
+axum = "=0.8.9"
 clap = { version = "=4.6.10", features = ["derive"] }
-getrandom = "=0.4.3"
+getrandom = "=0.4.4"
 # Reviewer ID tokens, verified with the same crate and rules as the zone host's accounts (ADR 0017).
 jsonwebtoken = { version = "=12.0.0", default-features = false, features = ["aws_lc_rs"] }
 # Moenarch sessions, verified with the account service over its private plain-HTTP listener
 # (ADR 0021), with the HTTP/1 client of the hyper axum already links.
 http-body-util = "=0.1.5"
-hyper = { version = "=1.13.0", default-features = false, features = ["client", "http1"] }
-hyper-util = { version = "=0.1.21", default-features = false, features = ["client-legacy", "http1", "tokio"] }
+hyper = { version = "=1.13.1", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "=0.1.22", default-features = false, features = ["client-legacy", "http1", "tokio"] }
 # Reviewer decisions and comments posted to the linked GitHub issue or pull request (#1669), over
 # HTTPS with the bundled web PKI roots, so the host needs no system certificate store.
-hyper-rustls = { version = "=0.27.10", default-features = false, features = ["http1", "tls12"] }
-rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+hyper-rustls = { version = "=0.27.11", default-features = false, features = ["http1", "tls12"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "=1.0.12"
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
-sha2 = "=0.11.1"
-tokio = { version = "=1.54.1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
-tower-http = { version = "=0.6.11", features = ["fs"] }
-toml = { version = "=1.2.0", default-features = false, features = ["parse", "serde", "std"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+sha2 = "=0.11.3"
+tokio = { version = "=1.55.0", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tower-http = { version = "=0.7.1", features = ["fs"] }
+toml = { version = "=1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 
 [dev-dependencies]
-base64 = "=0.22.1"
+base64 = "=0.23.1"
 ring = "=0.17.14"
 tempfile = "=3.27.0"
 tower = { version = "=0.5.3", features = ["util"] }
